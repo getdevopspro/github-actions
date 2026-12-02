@@ -1,3 +1,10 @@
+## [v14.0.0](https://github.com/getdevopspro/github-actions/compare/v13.3.0..v14.0.0) - 2026-12-02
+
+### Features
+
+- _(sentry-release)_ [**breaking**] Register the release name the build produced ([`04f03a4`](https://github.com/getdevopspro/github-actions/commit/04f03a4f3bb209df8365f5e1d5f94766798a4e93))
+- _(sentry-release)_ Accept every release name Sentry accepts ([`c37a9ad`](https://github.com/getdevopspro/github-actions/commit/c37a9ad4e70f4843a1fb589702196475e0906698))
+
 ## [v13.3.0](https://github.com/getdevopspro/github-actions/compare/v13.2.0..v13.3.0) - 2026-12-02
 
 ### Features
