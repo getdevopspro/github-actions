@@ -16,11 +16,11 @@ on:
         required: true
         type: string
       sentry-release:
-        description: 'Release name <package>@<version>+<short sha> as the build produced it, such as the Build workflow sentry-release output'
+        description: 'Release name as the job that named the artifact produced it, such as the Build workflow sentry-release output'
         required: true
         type: string
       commit-sha:
-        description: 'Full SHA of the commit the release name names, such as the Build workflow commit-sha output'
+        description: 'Full SHA of the commit the artifact was built from, such as the Build workflow commit-sha output'
         required: true
         type: string
 
@@ -31,8 +31,9 @@ jobs:
   register:
     name: Register
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - name: Check the Sentry release name
+      - name: Validate the Sentry release name
         shell: bash
         env:
           RELEASE: ${{ inputs.sentry-release }}
@@ -43,13 +44,18 @@ jobs:
             echo '::error::commit-sha must be a full 40-character commit SHA' >&2
             exit 1
           fi
-          # The Build workflow's form. The short sha must name commit-sha, whose history set-commits reads.
-          if [[ ! "${RELEASE}" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+\+[0-9a-f]{7}$ ]]; then
-            echo '::error::sentry-release must be <package>@<version>+<short sha>' >&2
+          if [[ -z "${RELEASE}" ]]; then
+            echo '::error::sentry-release is empty: pass the name output of the job that named the artifact, such as the Build workflow with sentry-release-package set' >&2
             exit 1
           fi
-          if [[ "${RELEASE##*+}" != "${COMMIT_SHA:0:7}" ]]; then
-            echo '::error::sentry-release must end with the first 7 characters of commit-sha' >&2
+          # Sentry rejects these release names.
+          if (( ${#RELEASE} > 200 )) || [[ "${RELEASE}" == "." || "${RELEASE}" == ".." || "${RELEASE}" == " " || "${RELEASE}" == *[/\\$'\t'$'\n']* ]]; then
+            echo '::error::sentry-release must be a Sentry release name: at most 200 characters, no slash, backslash, tab or newline, and not ".", ".." or a space' >&2
+            exit 1
+          fi
+          # A name that ends in +<short sha>, as the Build workflow's does, must name commit-sha, whose history set-commits reads.
+          if [[ "${RELEASE}" =~ \+([0-9a-f]{7,40})$ && "${COMMIT_SHA}" != "${BASH_REMATCH[1]}"* ]]; then
+            echo '::error::sentry-release ends in a short sha that does not start commit-sha' >&2
             exit 1
           fi
 
