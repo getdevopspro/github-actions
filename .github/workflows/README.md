@@ -305,9 +305,9 @@ To commit a plain version file with the release, set `version-file: VERSION` and
 
 File: `sentry-release.yml`
 
-Registers a release with Sentry and associates its commits, so Sentry can show suspect commits and resolve issues in the next release. It names the release `<package>@<version>+<short sha>` and outputs the name as `sentry-release`. Call it in its own job after the Release workflow, in the same run, so only released builds are registered.
+Registers a release with Sentry and associates its commits, so Sentry can show suspect commits and resolve issues in the next release. Call it in its own job after the Release workflow, in the same run, so only released builds are registered.
 
-Pass the version and commit that the images' release name was built from, so the registered release is the one their events report. For images from the Build workflow, these are its `version` and `commit-sha` outputs, with the same package as its `sentry-release-package` input. Don't take them from the Release workflow: its default version format differs from the Build workflow's, and each job reads the CalVer date when it runs.
+Pass the release name exactly as the build produced it, with the commit it names, from the same job. For images from the Build workflow, these are its `sentry-release` and `commit-sha` outputs; a calling workflow that wraps the Build workflow forwards both. When another job names the artifact, that job outputs the two values the same way. Using the produced name means the registered release is the one the artifact's events report. The workflow checks that the name has the form `<package>@<version>+<short sha>` and that its short sha is the first 7 characters of `commit-sha`.
 
 The workflow checks out `commit-sha` with full history and runs [getsentry/action-release](https://github.com/getsentry/action-release) with `set_commits: auto`. When a Sentry repository integration tracks the repository, Sentry reads the commits from it. Otherwise they come from the checked-out history: the commits since the previous release with commits in the same Sentry project, or the latest 20 when there is none or its commit is missing from the history. The release is finalized and no deploy is recorded. The action's telemetry is disabled. Pass a Sentry organization auth token, whose scope is `org:ci`, as the `sentry-auth-token` secret.
 
@@ -332,7 +332,6 @@ jobs:
     with:
       sentry-org: example-org
       sentry-project: example-app
-      sentry-release-package: example-app
-      version: ${{ needs.build.outputs.version }}
+      sentry-release: ${{ needs.build.outputs.sentry-release }}
       commit-sha: ${{ needs.build.outputs.commit-sha }}
 ```

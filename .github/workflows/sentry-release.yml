@@ -6,10 +6,6 @@ on:
       sentry-auth-token:
         description: 'Sentry organization auth token (org:ci scope)'
         required: true
-    outputs:
-      sentry-release:
-        description: 'The registered Sentry release name'
-        value: ${{ jobs.register.outputs.sentry-release }}
     inputs:
       sentry-org:
         description: 'Sentry organization slug'
@@ -19,16 +15,12 @@ on:
         description: 'Sentry project slug the release belongs to'
         required: true
         type: string
-      sentry-release-package:
-        description: 'Package for the Sentry release name <package>@<version>+<short sha>, as passed to the Build workflow'
-        required: true
-        type: string
-      version:
-        description: 'Version in the release name, such as the Build workflow version output for the images it built'
+      sentry-release:
+        description: 'Release name <package>@<version>+<short sha> as the build produced it, such as the Build workflow sentry-release output'
         required: true
         type: string
       commit-sha:
-        description: 'Full SHA of the commit in the release name, such as the Build workflow commit-sha output'
+        description: 'Full SHA of the commit the release name names, such as the Build workflow commit-sha output'
         required: true
         type: string
 
@@ -39,32 +31,27 @@ jobs:
   register:
     name: Register
     runs-on: ubuntu-24.04
-    outputs:
-      sentry-release: ${{ steps.sentry_release.outputs.name }}
     steps:
-      - name: Name the Sentry release
-        id: sentry_release
+      - name: Check the Sentry release name
         shell: bash
         env:
-          PACKAGE: ${{ inputs.sentry-release-package }}
-          VERSION: ${{ inputs.version }}
+          RELEASE: ${{ inputs.sentry-release }}
           COMMIT_SHA: ${{ inputs.commit-sha }}
         run: |
           set -euo pipefail
-          # Match the Build workflow's name, so the release registered here is the one its images report.
-          if [[ ! "${PACKAGE}" =~ ^[A-Za-z0-9._-]+$ ]]; then
-            echo '::error::sentry-release-package must contain only letters, digits, dots, underscores or hyphens' >&2
-            exit 1
-          fi
-          if [[ ! "${VERSION}" =~ ^[A-Za-z0-9._-]+$ ]]; then
-            echo '::error::version must be a non-empty version of letters, digits, dots, underscores or hyphens' >&2
-            exit 1
-          fi
           if [[ ! "${COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
             echo '::error::commit-sha must be a full 40-character commit SHA' >&2
             exit 1
           fi
-          printf 'name=%s@%s+%s\n' "${PACKAGE}" "${VERSION}" "${COMMIT_SHA:0:7}" >> "${GITHUB_OUTPUT}"
+          # The Build workflow's form. The short sha must name commit-sha, whose history set-commits reads.
+          if [[ ! "${RELEASE}" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+\+[0-9a-f]{7}$ ]]; then
+            echo '::error::sentry-release must be <package>@<version>+<short sha>' >&2
+            exit 1
+          fi
+          if [[ "${RELEASE##*+}" != "${COMMIT_SHA:0:7}" ]]; then
+            echo '::error::sentry-release must end with the first 7 characters of commit-sha' >&2
+            exit 1
+          fi
 
       # set-commits reads the commits since the previous release from this history.
       - name: Check out the release commit
@@ -80,7 +67,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.sentry-auth-token }}
           SENTRY_ORG: ${{ inputs.sentry-org }}
         with:
-          release: ${{ steps.sentry_release.outputs.name }}
+          release: ${{ inputs.sentry-release }}
           projects: ${{ inputs.sentry-project }}
           # Uses Sentry's repository integration when one tracks this repository, otherwise the checked-out history.
           set_commits: auto
