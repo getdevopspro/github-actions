@@ -65,7 +65,7 @@ GitHub's default job timeout, so a larger value has no effect.
 
 Prepare, pre and post commands receive `BUILD_COMMIT_SHA`, the commit the images are built from (the `commit-sha` output). It can differ from `GITHUB_SHA`. Reference it as a shell variable inside the command, for example `post-test-command: ./scripts/test ghcr.io/example/app:$BUILD_COMMIT_SHA`.
 
-Set `sentry-release-package` to name each build for Sentry as `<package>@<version>+<short sha>`. `<version>` is the workflow's `version` output, and `<short sha>` is the first 7 characters of the commit the images are built from (the `commit-sha` output). The package may contain only letters, digits, dots, underscores and hyphens. To name only release builds, pass the package on push events only. The image build receives the name as the `SENTRY_RELEASE` build argument through a Bake `set` override, so a Dockerfile stage that declares `ARG SENTRY_RELEASE` can bake it in, for example with `ENV`; stages that don't declare it ignore it. Declare it as late as possible: the name changes with every commit, so steps after the `ARG` miss the layer cache. The `sentry-release` output carries the same name, for example to register the release with Sentry after the Release workflow.
+Set `sentry-release-package` to name each build for Sentry as `<package>@<version>+<short sha>`. `<version>` is the workflow's `version` output, and `<short sha>` is the first 7 characters of the commit the images are built from (the `commit-sha` output). The package may contain only letters, digits, dots, underscores and hyphens. To name only release builds, pass the package on push events only. The image build receives the name as the `SENTRY_RELEASE` build argument through a Bake `set` override, so a Dockerfile stage that declares `ARG SENTRY_RELEASE` can bake it in, for example with `ENV`; stages that don't declare it ignore it. Declare it as late as possible: the name changes with every commit, so steps after the `ARG` miss the layer cache. The `sentry-release` output carries the same name. To register the release with Sentry, call the [Sentry Release](#sentry-release) workflow after the Release workflow.
 
 The Build workflow enables Git LFS downloads during checkout by default. Set `lfs: false` when the caller does not need Git LFS files.
 
@@ -300,3 +300,39 @@ To opt into CalVer, add `version-strategy: calver` to `with:` above. The same in
 For an Ansible collection, use `version-galaxy: galaxy.yml` instead of `version-makefile` and include `galaxy.yml` in `git-add-files`. The workflow updates the collection version before creating the release commit and tag; collection packaging and publishing remain separate. See [Version File](../../version-file/README.md) for accepted versions and file formats, and use a release containing this input.
 
 To commit a plain version file with the release, set `version-file: VERSION` and include `VERSION` in `git-add-files`.
+
+## Sentry Release
+
+File: `sentry-release.yml`
+
+Registers a release with Sentry and associates its commits, so Sentry can show suspect commits and resolve issues in the next release. It names the release `<package>@<version>+<short sha>` and outputs the name as `sentry-release`. Call it in its own job after the Release workflow, in the same run, so only released builds are registered.
+
+Pass the version and commit that the images' release name was built from, so the registered release is the one their events report. For images from the Build workflow, these are its `version` and `commit-sha` outputs, with the same package as its `sentry-release-package` input. Don't take them from the Release workflow: its default version format differs from the Build workflow's, and each job reads the CalVer date when it runs.
+
+The workflow checks out `commit-sha` with full history and runs [getsentry/action-release](https://github.com/getsentry/action-release) with `set_commits: auto`. When a Sentry repository integration tracks the repository, Sentry reads the commits from it. Otherwise they come from the checked-out history: the commits since the previous release with commits in the same Sentry project, or the latest 20 when there is none or its commit is missing from the history. The release is finalized and no deploy is recorded. The action's telemetry is disabled. Pass a Sentry organization auth token, whose scope is `org:ci`, as the `sentry-auth-token` secret.
+
+A separate job keeps a Sentry failure from failing the Release job or the jobs that need only it. Re-run a failed registration before the next release: finalizing sets the release date, so a later re-run makes the older release the previous one for the next registration.
+
+```yaml
+jobs:
+  build:
+    uses: getdevopspro/github-actions/.github/workflows/build.yml@v13.2.0
+    with:
+      sentry-release-package: example-app
+      # ...
+  release:
+    needs: build
+    uses: getdevopspro/github-actions/.github/workflows/release.yml@v13.2.0
+    # ...
+  sentry:
+    needs: [build, release]
+    uses: getdevopspro/github-actions/.github/workflows/sentry-release.yml@v13.2.0
+    secrets:
+      sentry-auth-token: ${{ secrets.SENTRY_AUTH_TOKEN }}
+    with:
+      sentry-org: example-org
+      sentry-project: example-app
+      sentry-release-package: example-app
+      version: ${{ needs.build.outputs.version }}
+      commit-sha: ${{ needs.build.outputs.commit-sha }}
+```

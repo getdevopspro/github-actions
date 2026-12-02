@@ -23,6 +23,7 @@ See [.github/workflows/README.md](.github/workflows/README.md) for the reusable 
 - [Go Lint](.github/workflows/README.md#go-lint) - runs GolangCI-Lint with a pinned Go toolchain.
 - [Create Pull Request](.github/workflows/README.md#create-pull-request) - checks out a target repository, runs a command, and opens or updates a PR.
 - [Release](.github/workflows/README.md#release) - calculates a version, updates version files, optionally promotes images, generates a changelog, tags, and publishes a GitHub release.
+- [Sentry Release](.github/workflows/README.md#sentry-release) - registers a release and its commits with Sentry after the Release workflow.
 
 ## Composite Actions
 
