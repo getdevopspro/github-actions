@@ -1,3 +1,9 @@
+## [v13.3.0](https://github.com/getdevopspro/github-actions/compare/v13.2.0..v13.3.0) - 2026-12-02
+
+### Features
+
+- _(sentry-release)_ Register a Sentry release and its commits ([`8b1cf45`](https://github.com/getdevopspro/github-actions/commit/8b1cf4567b771f9a20883bae39a7d15377cfdffa))
+
 ## [v13.2.0](https://github.com/getdevopspro/github-actions/compare/v13.1.0..v13.2.0) - 2026-11-27
 
 ### Features
