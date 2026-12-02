@@ -307,11 +307,11 @@ File: `sentry-release.yml`
 
 Registers a release with Sentry and associates its commits, so Sentry can show suspect commits and resolve issues in the next release. Call it in its own job after the Release workflow, in the same run, so only released builds are registered.
 
-Pass the release name exactly as the build produced it, with the commit it names, from the same job. For images from the Build workflow, these are its `sentry-release` and `commit-sha` outputs; a calling workflow that wraps the Build workflow forwards both. When another job names the artifact, that job outputs the two values the same way. Using the produced name means the registered release is the one the artifact's events report. The workflow checks that the name has the form `<package>@<version>+<short sha>` and that its short sha is the first 7 characters of `commit-sha`.
+Pass the `sentry-release` and `commit-sha` outputs of the job that named the artifact, such as the Build workflow's; a calling workflow that wraps the Build workflow forwards both. The registered release is then the one the artifact's events report. The workflow rejects names that Sentry rejects. When the name ends in `+` and 7 to 40 hexadecimal digits, as the Build workflow's does, those digits must start `commit-sha`.
 
 The workflow checks out `commit-sha` with full history and runs [getsentry/action-release](https://github.com/getsentry/action-release) with `set_commits: auto`. When a Sentry repository integration tracks the repository, Sentry reads the commits from it. Otherwise they come from the checked-out history: the commits since the previous release with commits in the same Sentry project, or the latest 20 when there is none or its commit is missing from the history. The release is finalized and no deploy is recorded. The action's telemetry is disabled. Pass a Sentry organization auth token, whose scope is `org:ci`, as the `sentry-auth-token` secret.
 
-A separate job keeps a Sentry failure from failing the Release job or the jobs that need only it. Re-run a failed registration before the next release: finalizing sets the release date, so a later re-run makes the older release the previous one for the next registration.
+A separate job keeps a Sentry failure from failing the Release job or the jobs that need only it. The run still fails, so a [baseline](#baselines) that needs a successful run skips that commit. Re-run a failed registration before the next release: finalizing sets the release date, so a later re-run makes the older release the previous one for the next registration. If the calling workflow cancels in-progress runs of its concurrency group, wait for any running release first, because the re-run cancels it.
 
 ```yaml
 jobs:

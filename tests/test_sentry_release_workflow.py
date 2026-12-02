@@ -35,12 +35,12 @@ def run(block, env):
 
 
 def check(release, commit_sha=COMMIT_SHA):
-    return run(step(WORKFLOW, "Check the Sentry release name"), {"RELEASE": release, "COMMIT_SHA": commit_sha})[0]
+    return run(step(WORKFLOW, "Validate the Sentry release name"), {"RELEASE": release, "COMMIT_SHA": commit_sha})[0]
 
 
 class SentryReleaseNameTests(unittest.TestCase):
     def test_names_the_build_workflow_produces_pass(self):
-        for version in ("2026.12.0", "2026.11.9-build.1532"):
+        for version in ("2026.12.0", "2026.11.9-build.1532", "1.2.3+meta.1"):
             with self.subTest(version=version):
                 built, outputs = run(
                     step(BUILD, "Name the Sentry release"),
@@ -50,16 +50,27 @@ class SentryReleaseNameTests(unittest.TestCase):
                 result = check(outputs["name"])
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_names_that_do_not_match_the_commit_or_the_form_fail(self):
+    def test_other_sentry_release_names_pass(self):
+        for release in ("example-app@2026.12.0", COMMIT_SHA, "example-app@2026.12.0+" + COMMIT_SHA, "app@1.0.0+0123456.dirty"):
+            with self.subTest(release=release):
+                result = check(release)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_names_and_commits_fail(self):
         cases = (
-            ("example-app@2026.12.0+0123456", "0" * 40, "must end with the first 7 characters of commit-sha"),
+            ("example-app@2026.12.0+0123456", "0" * 40, "does not start commit-sha"),
+            ("example-app@2026.12.0+" + "0" * 40, COMMIT_SHA, "does not start commit-sha"),
             ("example-app@2026.12.0+0123456", COMMIT_SHA[:7], "commit-sha must be"),
             ("example-app@2026.12.0+0123456", COMMIT_SHA.upper(), "commit-sha must be"),
-            ("", COMMIT_SHA, "sentry-release must be"),
-            ("example-app@2026.12.0", COMMIT_SHA, "sentry-release must be"),
-            ("2026.12.0+0123456", COMMIT_SHA, "sentry-release must be"),
-            ("org/app@2026.12.0+0123456", COMMIT_SHA, "sentry-release must be"),
-            ("example-app@2026.12.0+0123456.dirty", COMMIT_SHA, "sentry-release must be"),
+            ("", COMMIT_SHA, "sentry-release is empty"),
+            ("org/app@2026.12.0", COMMIT_SHA, "must be a Sentry release name"),
+            ("org\\app@2026.12.0", COMMIT_SHA, "must be a Sentry release name"),
+            ("app@2026.12.0\tx", COMMIT_SHA, "must be a Sentry release name"),
+            ("app@2026.12.0\nx", COMMIT_SHA, "must be a Sentry release name"),
+            (".", COMMIT_SHA, "must be a Sentry release name"),
+            ("..", COMMIT_SHA, "must be a Sentry release name"),
+            (" ", COMMIT_SHA, "must be a Sentry release name"),
+            ("a" * 201, COMMIT_SHA, "must be a Sentry release name"),
         )
         for release, commit_sha, message in cases:
             with self.subTest(release=release, commit_sha=commit_sha):
@@ -100,7 +111,7 @@ class SentryReleaseRegistrationTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         positions = [
             workflow.index(f"      - name: {name}\n")
-            for name in ("Check the Sentry release name", "Check out the release commit", "Register the Sentry release")
+            for name in ("Validate the Sentry release name", "Check out the release commit", "Register the Sentry release")
         ]
         self.assertEqual(positions, sorted(positions))
 
