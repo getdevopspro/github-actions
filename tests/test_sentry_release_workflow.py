@@ -1,4 +1,4 @@
-"""Check how the Sentry Release workflow names and registers a release."""
+"""Check how the Sentry Release workflow checks and registers a release."""
 
 import os
 from pathlib import Path
@@ -34,42 +34,38 @@ def run(block, env):
         return result, dict(line.split("=", 1) for line in output.read_text().splitlines())
 
 
-def name(package="example-app", version="2026.12.0", commit_sha=COMMIT_SHA, path=WORKFLOW):
-    return run(step(path, "Name the Sentry release"), {"PACKAGE": package, "VERSION": version, "COMMIT_SHA": commit_sha})
+def check(release, commit_sha=COMMIT_SHA):
+    return run(step(WORKFLOW, "Check the Sentry release name"), {"RELEASE": release, "COMMIT_SHA": commit_sha})[0]
 
 
 class SentryReleaseNameTests(unittest.TestCase):
-    def test_name_joins_package_version_and_short_commit(self):
-        result, outputs = name()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(outputs, {"name": "example-app@2026.12.0+0123456"})
-
-    def test_name_follows_the_build_workflow_rule(self):
+    def test_names_the_build_workflow_produces_pass(self):
         for version in ("2026.12.0", "2026.11.9-build.1532"):
             with self.subTest(version=version):
-                registered = name(version=version)
-                built = name(version=version, path=BUILD)
-                self.assertEqual(registered[0].returncode, 0, registered[0].stderr)
-                self.assertEqual(built[0].returncode, 0, built[0].stderr)
-                self.assertEqual(registered[1], built[1])
+                built, outputs = run(
+                    step(BUILD, "Name the Sentry release"),
+                    {"PACKAGE": "example-app", "VERSION": version, "COMMIT_SHA": COMMIT_SHA},
+                )
+                self.assertEqual(built.returncode, 0, built.stderr)
+                result = check(outputs["name"])
+                self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_inputs_that_break_the_name_fail(self):
+    def test_names_that_do_not_match_the_commit_or_the_form_fail(self):
         cases = (
-            ({"package": "org/app"}, "sentry-release-package must contain only"),
-            ({"package": "app@1"}, "sentry-release-package must contain only"),
-            ({"version": ""}, "version must be"),
-            ({"version": "2026.12.0+abc"}, "version must be"),
-            ({"version": "2026 12"}, "version must be"),
-            ({"commit_sha": ""}, "commit-sha must be"),
-            ({"commit_sha": COMMIT_SHA[:7]}, "commit-sha must be"),
-            ({"commit_sha": COMMIT_SHA.upper()}, "commit-sha must be"),
+            ("example-app@2026.12.0+0123456", "0" * 40, "must end with the first 7 characters of commit-sha"),
+            ("example-app@2026.12.0+0123456", COMMIT_SHA[:7], "commit-sha must be"),
+            ("example-app@2026.12.0+0123456", COMMIT_SHA.upper(), "commit-sha must be"),
+            ("", COMMIT_SHA, "sentry-release must be"),
+            ("example-app@2026.12.0", COMMIT_SHA, "sentry-release must be"),
+            ("2026.12.0+0123456", COMMIT_SHA, "sentry-release must be"),
+            ("org/app@2026.12.0+0123456", COMMIT_SHA, "sentry-release must be"),
+            ("example-app@2026.12.0+0123456.dirty", COMMIT_SHA, "sentry-release must be"),
         )
-        for case, message in cases:
-            with self.subTest(**case):
-                result, outputs = name(**case)
+        for release, commit_sha, message in cases:
+            with self.subTest(release=release, commit_sha=commit_sha):
+                result = check(release, commit_sha)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
-                self.assertEqual(outputs, {})
 
 
 class SentryReleaseRegistrationTests(unittest.TestCase):
@@ -89,7 +85,7 @@ class SentryReleaseRegistrationTests(unittest.TestCase):
             "        uses: getsentry/action-release@v3\n",
             "          SENTRY_AUTH_TOKEN: ${{ secrets.sentry-auth-token }}\n",
             "          SENTRY_ORG: ${{ inputs.sentry-org }}\n",
-            "          release: ${{ steps.sentry_release.outputs.name }}\n",
+            "          release: ${{ inputs.sentry-release }}\n",
             "          projects: ${{ inputs.sentry-project }}\n",
             "          set_commits: auto\n",
             "          ignore_missing: true\n",
@@ -104,15 +100,9 @@ class SentryReleaseRegistrationTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         positions = [
             workflow.index(f"      - name: {name}\n")
-            for name in ("Name the Sentry release", "Check out the release commit", "Register the Sentry release")
+            for name in ("Check the Sentry release name", "Check out the release commit", "Register the Sentry release")
         ]
         self.assertEqual(positions, sorted(positions))
-
-    def test_name_reaches_the_output(self):
-        workflow = WORKFLOW.read_text()
-        self.assertIn("        id: sentry_release\n", step(WORKFLOW, "Name the Sentry release"))
-        self.assertIn("      sentry-release: ${{ steps.sentry_release.outputs.name }}\n", workflow)
-        self.assertIn("        value: ${{ jobs.register.outputs.sentry-release }}\n", workflow)
 
     def test_every_input_and_secret_used_is_declared(self):
         workflow = WORKFLOW.read_text()
