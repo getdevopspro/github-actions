@@ -11,3 +11,5 @@ steps:
       tag: v1.2.3
       body: ${{ steps.changelog.outputs.content }}
 ```
+
+Once it has started, the action finishes even when the run is cancelled.

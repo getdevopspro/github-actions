@@ -12,3 +12,5 @@ steps:
       image-digests: ${{ needs.build.outputs.image-digests }}
       registry-password: ${{ secrets.GITHUB_TOKEN }}
 ```
+
+Once it has started, the action finishes even when the run is cancelled, so that a release is not left with some of its images or tags promoted. Set `tag-latest`, `tag-major` or `tag-minor` to `false` to leave those tags where they are, for example with the outputs of [Release Git State](../../release/git-state/README.md) when a newer release exists.
