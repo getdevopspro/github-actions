@@ -71,6 +71,52 @@ The Build workflow enables Git LFS downloads during checkout by default. Set `lf
 
 When `lfs` is enabled, the workflow prints the tracked LFS files and fails before image build if any checked-out file is still an unresolved LFS pointer. Image builds use the uploaded source artifact as a local path context, so the hydrated checkout is what gets baked into the image.
 
+### Prepared releases
+
+Set `release-prepare: true` for the events that release, so the images are built from the commit that the release tag names. The prepare job then:
+
+1. Calculates the release version, once for the run, with `release-version-output-format` (default `{{.Major}}.{{.Minor}}.{{.Patch}}`) in place of `version-output-format`. Both version strategies work.
+2. Writes the version into the version files and, with `changelog-enabled: true`, generates the changelog. The `changelog-*` options are the ones the Release workflow has.
+3. Commits the files in `git-add-files` and the changelog as `chore: bump version to <tag>`, authored by `git-user-name` and `git-user-email`, and creates the lightweight release tag. When nothing is staged, the tag names the checked-out commit.
+
+The commit and tag stay in the job's checkout; this workflow pushes nothing. The Release call of the same run must publish them: pass it `publish-prepared-release: true` and the `prepared-release` output, and use the same version of both workflows. That workflow pushes the commit and tag after the build and only then promotes the images; see [Publishing a prepared release](#publishing-a-prepared-release). A Release call without these inputs would calculate the version again and release a commit of its own, not the one that was built.
+
+The release commit is the commit that is built. `commit-sha`, `BUILD_COMMIT_SHA`, the `org.opencontainers.image.revision` label, the Sentry release name, a full-SHA image tag and a `sha-` image tag name it. `source-commit-sha` is the checked-out commit, which the `type=sha` image tags still name. In pre and post commands, reference images by `$BUILD_COMMIT_SHA`, not by `github.sha`.
+
+The job fails:
+
+- for `pull_request`, `pull_request_target` and `merge_group` events, so set the input only for the events that release;
+- when a tracked file changed during release preparation and is not in the release commit, because the build would then hold something the tag does not name: add the file to `git-add-files`;
+- when the tag of the calculated version already exists on the remote.
+
+Before it calculates the version, the job removes local tags that are not on the remote. A runner that keeps its workspace still has the tag of a release that was prepared and never pushed, and the next version must not count it.
+
+A release that is prepared and then not published, for example because its branch moved, leaves images whose SHA tags, revision label and Sentry release name refer to a commit that is not on the remote. Those images get no version tag.
+
+```yaml
+jobs:
+  build:
+    uses: getdevopspro/github-actions/.github/workflows/build.yml@v14.0.0
+    with:
+      release-prepare: true
+      version-justfile: justfile
+      git-add-files: justfile
+      changelog-enabled: true
+  release:
+    needs: build
+    uses: getdevopspro/github-actions/.github/workflows/release.yml@v14.0.0
+    secrets:
+      checkout-token: ${{ secrets.REPO_TOKEN }}
+    with:
+      publish-prepared-release: true
+      prepared-release: ${{ needs.build.outputs.prepared-release }}
+      git-add-files: justfile
+      image-digests: ${{ needs.build.outputs.image-digests }}
+      update-release-enabled: true
+```
+
+A local wrapper workflow that both a pull-request workflow and a release workflow call must forward the `prepared-release` output, and set `release-prepare` from its own input or from `github.event_name`.
+
 ### Baselines
 
 Baseline retrieval is explicitly enabled and independent of reporting or coverage.
@@ -279,7 +325,9 @@ File: `release.yml`
 
 Calculates the release version, updates supported version files, optionally downloads build artifacts, can promote container image manifests, optionally generates a changelog, pushes release commits and tags, and can create or update a GitHub release.
 
-With changelog generation and prepend enabled, a missing changelog is initialized from the history reachable from `HEAD`. The workflow's `changelog` output and GitHub release body contain only the current release notes; historical sections are kept in the changelog file. The `commit-sha` output is the checked-out commit the release is made from. When the release has changes to commit (version files, the changelog or other `git-add-files`), the tag points to the version-bump commit made on top of it. See the [changelog action](../../release/changelog/README.md) for initial-release and range behavior.
+It can instead publish a release that the Build workflow prepared; see [Publishing a prepared release](#publishing-a-prepared-release). Prefer that for releases that build images. Without it, the images are built before the release commit exists, so the tag names a commit that was not built, and they are promoted before the commit and tag are pushed, so a rejected push leaves version tags on images of a release that did not happen.
+
+With changelog generation and prepend enabled, a missing changelog is initialized from the history reachable from `HEAD`. The workflow's `changelog` output and GitHub release body contain only the current release notes; historical sections are kept in the changelog file. The `commit-sha` output is the checked-out commit the release is made from. When the release has changes to commit (version files, the changelog or other `git-add-files`), the tag points to the version-bump commit made on top of it. Only staged files are committed: untracked files are ignored, and the job fails when tracked files changed but none is staged. See the [changelog action](../../release/changelog/README.md) for initial-release and range behavior.
 
 `version-strategy` accepts `semver` (default) or `calver`. Both strategies feed the same version-file, image promotion, changelog, tag, and release steps. CalVer defaults to UTC `YYYY.M.PATCH`; `version-semver-previous` and `version-semver-next` are SemVer-only inputs. Keep `fetch-depth: 0` and `fetch-tags: true` for a complete tag history, or provide all tags when disabling checkout. Calculation reads repository contents; this workflow retains its existing `contents: write` and `packages: write` permissions for release and image publication.
 
@@ -301,13 +349,37 @@ For an Ansible collection, use `version-galaxy: galaxy.yml` instead of `version-
 
 To commit a plain version file with the release, set `version-file: VERSION` and include `VERSION` in `git-add-files`.
 
+### Publishing a prepared release
+
+Set `publish-prepared-release: true` and pass the Build workflow's `prepared-release` output when the Build workflow ran with [`release-prepare`](#prepared-releases). The job then publishes the commit that was built, in this order: it pushes the release commit and tag together, promotes the images, and creates or updates the GitHub release. It calculates no version and runs no repository code. `version`, `commit-sha` and `changelog` come from the prepared release, and `commit-sha` is the commit the tag points to.
+
+The job pushes the prepared commit only when all of the following hold. Otherwise it pushes nothing, promotes nothing and fails with the reason.
+
+- Its SHA is the one the Build workflow reported, and its only parent is the checked-out commit.
+- It changes no file other than those in `git-add-files` and, when a changelog was prepared, `changelog-output`. Pass both as in the Build workflow.
+- The branch is still at the checked-out commit, and the tag does not exist. The branch is `github.ref_name`, or the default branch for a run that a tag triggered. This also holds for a release without a commit, where only the tag is new.
+
+The checkout keeps no credentials: `checkout-token` is given to the push step only, and the rest of the job uses the workflow token.
+
+Promotion and the GitHub release run only when the tag is on the remote at the release's commit. They read that from the remote, and they run after failures and cancellations too:
+
+| The run stops | State | To continue |
+| --- | --- | --- |
+| Before the push, such as on a failed build or test | Nothing is published | Re-run the failed jobs to continue with the same version and commit while the artifacts exist (one day), or re-run all jobs to start again |
+| At the push, because the branch moved or the tag exists | Branch and tag are unchanged, and no image is promoted | The run of the newer commit releases the changes. If that commit started no run, such as a docs-only commit under `paths-ignore`, start the release workflow by hand; give it a `workflow_dispatch` trigger for this |
+| After the push | The commit and tag are on the remote | A cancelled run still promotes the images and updates the GitHub release. After a failure or a lost runner, re-run the failed jobs: the job finds the tag, skips the push and finishes the release |
+
+A release that is finished after a newer one gets its exact version tag only. It does not take `latest`, `X`, `X.Y`, the additional image tags or the GitHub latest-release mark back. The `tag-latest`, `tag-major` and `tag-minor` outputs report this, so that jobs that deploy or move tags after this workflow can skip an older release.
+
+The inputs that calculate a version or change files (`version-*`, `git-user-*` and the changelog options other than `changelog-output`) are not used here; set them on the Build workflow. The release notes are the ones that workflow generated. `make-target-pre-push` and `push-git: false` are refused, and `download-artifact` downloads after the push.
+
 ## Sentry Release
 
 File: `sentry-release.yml`
 
 Registers a release with Sentry and associates its commits, so Sentry can show suspect commits and resolve issues in the next release. Call it in its own job after the Release workflow, in the same run, so only released builds are registered.
 
-Pass the `sentry-release` and `commit-sha` outputs of the job that named the artifact, such as the Build workflow's; a calling workflow that wraps the Build workflow forwards both. The registered release is then the one the artifact's events report. The workflow rejects names that Sentry rejects. When the name ends in `+` and 7 to 40 hexadecimal digits, as the Build workflow's does, those digits must start `commit-sha`.
+Pass the `sentry-release` and `commit-sha` outputs of the job that named the artifact, such as the Build workflow's; a calling workflow that wraps the Build workflow forwards both. For a [prepared release](#prepared-releases) both name the release commit, which is on the remote once the Release workflow has pushed it. The registered release is then the one the artifact's events report. The workflow rejects names that Sentry rejects. When the name ends in `+` and 7 to 40 hexadecimal digits, as the Build workflow's does, those digits must start `commit-sha`.
 
 The workflow checks out `commit-sha` with full history and runs [getsentry/action-release](https://github.com/getsentry/action-release) with `set_commits: auto`. When a Sentry repository integration tracks the repository, Sentry reads the commits from it. Otherwise they come from the checked-out history: the commits since the previous release with commits in the same Sentry project, or the latest 20 when there is none or its commit is missing from the history. The release is finalized and no deploy is recorded. The action's telemetry is disabled. Pass a Sentry organization auth token, whose scope is `org:ci`, as the `sentry-auth-token` secret.
 
