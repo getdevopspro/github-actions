@@ -22,7 +22,7 @@ See [.github/workflows/README.md](.github/workflows/README.md) for the reusable 
 - [Build](.github/workflows/README.md#build) - builds and optionally publishes Docker Buildx Bake images.
 - [Go Lint](.github/workflows/README.md#go-lint) - runs GolangCI-Lint with a pinned Go toolchain.
 - [Create Pull Request](.github/workflows/README.md#create-pull-request) - checks out a target repository, runs a command, and opens or updates a PR.
-- [Release](.github/workflows/README.md#release) - calculates a version, updates version files, optionally promotes images, generates a changelog, tags, and publishes a GitHub release.
+- [Release](.github/workflows/README.md#release) - calculates a version, updates version files, optionally promotes images, generates a changelog, tags, and publishes a GitHub release; or publishes a release that the Build workflow prepared and then promotes its images.
 - [Sentry Release](.github/workflows/README.md#sentry-release) - registers a release and its commits with Sentry after the Release workflow.
 
 ## Composite Actions
@@ -131,7 +131,7 @@ Run `make test-build-checkout` for the Build workflow's pull request checkout an
 
 Run `make test-all-green` for All Green input mapping tests. These require Node.js with `node:test` support and run offline.
 
-Run `make test-release-workflow` for Release workflow and release helper tests. These require Python 3.10 or newer, Bash, and Git, and run offline.
+Run `make test-release-workflow` for Release workflow, release helper, and Build release-preparation tests. These require Python 3.10 or newer, Bash, Git, and `jq`, and run offline.
 
 For workflow lint, actionlint currently [does not recognize GitHub's `$/` references](https://github.com/rhysd/actionlint/issues/711). Lint a temporary copy with `uses: $/` rewritten to `uses: ./`, preserving the repository layout so local action paths and reusable-workflow inputs are checked. Keep the committed references as `$/`.
 
