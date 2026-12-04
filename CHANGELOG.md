@@ -1,3 +1,14 @@
+## [v15.1.0](https://github.com/getdevopspro/github-actions/compare/v15.0.0..v15.1.0) - 2026-12-04
+
+### Features
+
+- _(release)_ Tag images with the branch only after the release is pushed ([`c436dcc`](https://github.com/getdevopspro/github-actions/commit/c436dcc45d43bba6a9b1a4289078c736c029e0ca))
+
+### Bug Fixes
+
+- _(changelog)_ Link each release to the previous tag of its branch ([`1ffc6c8`](https://github.com/getdevopspro/github-actions/commit/1ffc6c8df30116e23c4e1a5a1d3c0da107f42bfa))
+- _(build)_ Label prepared release images with the release version ([`74d45fe`](https://github.com/getdevopspro/github-actions/commit/74d45fe060868aab17581d449d253c447735a933))
+
 ## [v15.0.0](https://github.com/getdevopspro/github-actions/compare/v14.0.0..v15.0.0) - 2026-12-04
 
 ### Features

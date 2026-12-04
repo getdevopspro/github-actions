@@ -17,7 +17,7 @@ It accepts the action's `checks-include`, `checks-exclude` and `fail-on-missing-
 ```yaml
 jobs:
   all-green:
-    uses: getdevopspro/github-actions/.github/workflows/all-green.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/all-green.yml@v15.1.0
 ```
 
 ## Build
@@ -35,7 +35,7 @@ Set `version-galaxy: path/to/galaxy.yml` to update Ansible collection metadata i
 ```yaml
 jobs:
   build:
-    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.1.0
     secrets:
       registry-password: ${{ secrets.GITHUB_TOKEN }}
     with:
@@ -98,7 +98,7 @@ A release that is prepared and then not published, for example because its branc
 ```yaml
 jobs:
   build:
-    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.1.0
     with:
       release-prepare: true
       version-justfile: justfile
@@ -106,7 +106,7 @@ jobs:
       changelog-enabled: true
   release:
     needs: build
-    uses: getdevopspro/github-actions/.github/workflows/release.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/release.yml@v15.1.0
     secrets:
       checkout-token: ${{ secrets.REPO_TOKEN }}
     with:
@@ -259,7 +259,7 @@ target writes Cobertura XML to `build/coverage.xml`.
 ```yaml
 jobs:
   build:
-    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.1.0
     permissions:
       contents: read        # Existing Build requirement
       packages: write       # Existing Build requirement
@@ -300,7 +300,7 @@ Runs GolangCI-Lint with a pinned Go setup. Use it for Go repositories that want 
 ```yaml
 jobs:
   lint:
-    uses: getdevopspro/github-actions/.github/workflows/golangci-lint.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/golangci-lint.yml@v15.1.0
 ```
 
 ## Create Pull Request
@@ -312,7 +312,7 @@ Checks out a target repository, optionally installs `just`, runs a caller-provid
 ```yaml
 jobs:
   sync:
-    uses: getdevopspro/github-actions/.github/workflows/pr-create.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/pr-create.yml@v15.1.0
     secrets:
       token: ${{ secrets.REPO_TOKEN }}
     with:
@@ -336,7 +336,7 @@ With changelog generation and prepend enabled, a missing changelog is initialize
 ```yaml
 jobs:
   release:
-    uses: getdevopspro/github-actions/.github/workflows/release.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/release.yml@v15.1.0
     secrets:
       checkout-token: ${{ secrets.REPO_TOKEN }}
     with:
@@ -392,17 +392,17 @@ A separate job keeps a Sentry failure from failing the Release job or the jobs t
 ```yaml
 jobs:
   build:
-    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.1.0
     with:
       sentry-release-package: example-app
       # ...
   release:
     needs: build
-    uses: getdevopspro/github-actions/.github/workflows/release.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/release.yml@v15.1.0
     # ...
   sentry:
     needs: [build, release]
-    uses: getdevopspro/github-actions/.github/workflows/sentry-release.yml@v15.0.0
+    uses: getdevopspro/github-actions/.github/workflows/sentry-release.yml@v15.1.0
     secrets:
       sentry-auth-token: ${{ secrets.SENTRY_AUTH_TOKEN }}
     with:

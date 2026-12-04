@@ -30,7 +30,7 @@ steps:
     with:
       name: release-bundle
       path: ${{ runner.temp }}/release
-  - uses: getdevopspro/github-actions/release/git-publish@v15.0.0
+  - uses: getdevopspro/github-actions/release/git-publish@v15.1.0
     with:
       tag: ${{ needs.prepare.outputs.tag }}
       commit-sha: ${{ needs.prepare.outputs.commit-sha }}

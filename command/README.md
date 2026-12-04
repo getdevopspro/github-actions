@@ -7,7 +7,7 @@ Use this action for reusable workflow hooks where callers need to provide a chec
 ```yaml
 steps:
   - uses: actions/checkout@v6
-  - uses: getdevopspro/github-actions/command@v15.0.0
+  - uses: getdevopspro/github-actions/command@v15.1.0
     with:
       command: make test
       artifact-name: test-output
