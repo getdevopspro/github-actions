@@ -1380,7 +1380,8 @@ jobs:
           compose-version: ${{ inputs.compose-version }}
           # The generated revision label and the type=sha tags name the commit of the workflow run. A release
           # commit is built instead of that commit, so the label and one more sha- tag name it; a later label wins.
-          # A release's images are labeled with the release version instead of the branch name.
+          # A release's images are labeled with the release version instead of the branch name. The tags named
+          # after the run's ref wait for the release: the Release workflow adds them once the release is pushed.
           meta-labels: |
             ${{ inputs.meta-labels }}
             ${{ steps.release_commit.outputs.committed == 'true' && format('org.opencontainers.image.revision={0}', steps.determine_sha.outputs.sha) || '' }}
@@ -1388,10 +1389,10 @@ jobs:
           meta-tags: |
             type=sha,prefix=,format=long
             type=sha
-            type=ref,event=branch
+            type=ref,event=branch,enable=${{ !inputs.release-prepare }}
             type=ref,event=pr
-            type=ref,event=tag
-            type=raw,${{ steps.checkout.outputs.ref }}
+            type=ref,event=tag,enable=${{ !inputs.release-prepare }}
+            type=raw,value=${{ steps.checkout.outputs.ref }},enable=${{ !inputs.release-prepare }}
             type=raw,${{ steps.checkout.outputs.commit }}
             type=raw,${{ steps.determine_sha.outputs.sha }}
             ${{ steps.release_commit.outputs.committed == 'true' && format('type=raw,{0}', steps.prepared_release.outputs.sha-tag) || '' }}

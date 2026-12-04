@@ -239,6 +239,12 @@ class ReleasePreparationStepsTests(RepositoryTestCase):
         self.assertLess(labels.index("${{ inputs.meta-labels }}"), labels.index("org.opencontainers.image.revision"))
         self.assertLess(labels.index("${{ inputs.meta-labels }}"), labels.index("org.opencontainers.image.version"))
         tags = metadata.split("          meta-tags: |\n", 1)[1]
+        # The tags named after the run's ref are added by the Release workflow once the release is pushed.
+        self.assertEqual([line for line in tags.splitlines() if "event=branch" in line or "event=tag" in line or "outputs.ref" in line], [
+            "            type=ref,event=branch,enable=${{ !inputs.release-prepare }}",
+            "            type=ref,event=tag,enable=${{ !inputs.release-prepare }}",
+            "            type=raw,value=${{ steps.checkout.outputs.ref }},enable=${{ !inputs.release-prepare }}",
+        ])
         self.assertIn("            type=raw,${{ steps.determine_sha.outputs.sha }}\n", tags)
         self.assertIn(
             "            ${{ steps.release_commit.outputs.committed == 'true' && "
@@ -383,7 +389,7 @@ class PreparedReleaseHandOffTests(RepositoryTestCase):
         )
         result, state = self.run_script(
             STATE_SCRIPT, repo, RELEASE_TAG=prepared["tag"], RELEASE_COMMIT_SHA=prepared["commit-sha"],
-            RELEASE_VERSION=prepared["version"],
+            RELEASE_VERSION=prepared["version"], RELEASE_BRANCH="main",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return prepared, publish, state
@@ -459,13 +465,18 @@ class PreparedReleaseHandOffTests(RepositoryTestCase):
         newer = self.prepare("2026.12.4")
         second = self.release(newer["prepared_release"]["json"], self.clone("release-newer"))
         self.assertEqual(second[1].returncode, 0, second[1].stderr)
-        self.assertEqual((second[2]["tag-latest"], second[2]["tag-major"], second[2]["tag-minor"]), ("true", "true", "true"))
+        self.assertEqual(
+            (second[2]["tag-latest"], second[2]["tag-major"], second[2]["tag-minor"], second[2]["tag-branch"]),
+            ("true", "true", "true", "true"),
+        )
         rerun_checkout = self.clone("rerun")
         run(["git", "checkout", "--quiet", "--detach", json.loads(steps["prepared_release"]["json"])["source-commit-sha"]], rerun_checkout)
         _, publish, state = self.release(steps["prepared_release"]["json"], rerun_checkout)
         self.assertEqual(publish.returncode, 0, publish.stderr)
         self.assertIn("nothing to push", publish.stdout)
-        self.assertEqual(state, {"published": "true", "tag-latest": "false", "tag-major": "false", "tag-minor": "false"})
+        self.assertEqual(
+            state, {"published": "true", "tag-latest": "false", "tag-major": "false", "tag-minor": "false", "tag-branch": "false"},
+        )
         self.assertEqual(self.remote("rev-parse", "main"), json.loads(newer["prepared_release"]["json"])["commit-sha"])
 
 

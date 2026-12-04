@@ -691,6 +691,7 @@ class GitStateTests(ReleaseRepositoryTestCase):
             "        RELEASE_TAG: ${{ inputs.tag }}\n",
             "        RELEASE_COMMIT_SHA: ${{ inputs.commit-sha }}\n",
             "        RELEASE_VERSION: ${{ inputs.version }}\n",
+            "        RELEASE_BRANCH: ${{ inputs.branch }}\n",
             "        RELEASE_TOKEN: ${{ inputs.token }}\n",
             '      run: bash "${RELEASE_ACTION_PATH}/state.sh"',
         ):
@@ -769,6 +770,38 @@ class GitStateTests(ReleaseRepositoryTestCase):
                 outputs = self.state(tag, head, prefix=prefix)
                 self.assertEqual(outputs["published"], "true")
                 self.assertEqual((outputs["tag-latest"], outputs["tag-major"], outputs["tag-minor"]), expected)
+
+    def test_branch_tags_follow_the_newest_release_of_the_branch(self):
+        head = self.git("rev-parse", "HEAD")
+        self.release("v1.2.3")
+
+        def tag_branch(tag, commit_sha, branch):
+            outputs = self.state(tag, commit_sha, RELEASE_BRANCH=branch)
+            return outputs["tag-latest"], outputs["tag-branch"]
+
+        self.assertEqual(tag_branch("v1.2.3", head, "main"), ("true", "true"))
+        self.assertEqual(tag_branch("v1.2.3", head, ""), ("true", "true"))
+        # A newer version is released from another branch; main still points to this release.
+        other = self.clone("other")
+        run(["git", "checkout", "--quiet", "-b", "release-v2"], other)
+        commit(other, "Release 2.0.0")
+        run(["git", "tag", "v2.0.0"], other)
+        run(["git", "push", "--quiet", "origin", "release-v2", "refs/tags/v2.0.0"], other)
+        newer = self.git("rev-parse", "HEAD", repo=other)
+        self.assertEqual(tag_branch("v1.2.3", head, "main"), ("false", "true"))
+        for branch in ("", "mai", "release-v2", "missing"):
+            with self.subTest(branch=branch):
+                self.assertEqual(tag_branch("v1.2.3", head, branch), ("false", "false"))
+        # Once main moves past the release, only the newest release takes the branch tags.
+        commit(self.work, "docs: merged after the release")
+        run(["git", "push", "--quiet", "origin", "main"], self.work)
+        self.assertEqual(tag_branch("v1.2.3", head, "main"), ("false", "false"))
+        commit(other, "docs: merged after the newer release")
+        run(["git", "push", "--quiet", "origin", "release-v2"], other)
+        self.assertEqual(tag_branch("v2.0.0", newer, "release-v2"), ("true", "true"))
+        # A release that is not on the remote takes nothing.
+        self.assertEqual(self.state("v9.9.9", head, RELEASE_BRANCH="main")["tag-branch"], "false")
+        self.assertEqual(self.state("v2.0.0", head, RELEASE_BRANCH="release-v2")["tag-branch"], "false")
 
     def test_version_that_cannot_be_compared_keeps_the_moving_tags(self):
         self.release("vnext", "v1.2.3", "v9.9.9")
@@ -989,6 +1022,11 @@ class ReleaseFlowTests(unittest.TestCase):
         )
         self.assertIn("          token: ${{ github.token }}\n", step(RELEASE, "check published release", 6))
 
+    def test_release_state_reads_the_branch_the_release_was_pushed_to(self):
+        target = "${{ github.ref_type == 'tag' && github.event.repository.default_branch || github.ref_name }}"
+        self.assertIn(f"          target-branch: {target}\n", step(RELEASE, "publish prepared release", 6))
+        self.assertIn(f"          branch: {target}\n", step(RELEASE, "check published release", 6))
+
     def test_prepared_release_is_pushed_as_the_build_reported_it(self):
         block = step(RELEASE, "publish prepared release", 6)
         for line in (
@@ -1054,7 +1092,7 @@ class ReleaseFlowTests(unittest.TestCase):
             "          tag-latest: ${{ steps.published.outputs.tag-latest }}\n",
             "          tag-major: ${{ steps.published.outputs.tag-major }}\n",
             "          tag-minor: ${{ steps.published.outputs.tag-minor }}\n",
-            "          additional-tags: ${{ steps.published.outputs.tag-latest == 'true' && inputs.image-additional-tags || '' }}\n",
+            "          additional-tags: ${{ steps.additional_image_tags.outputs.tags }}\n",
         ):
             self.assertIn(line, promote)
         self.assertIn(
@@ -1065,6 +1103,50 @@ class ReleaseFlowTests(unittest.TestCase):
         for output in ("tag-latest", "tag-major", "tag-minor"):
             self.assertIn(f"      {output}: ${{{{ steps.published.outputs.{output} }}}}\n", workflow)
             self.assertIn(f"        value: ${{{{ jobs.release.outputs.{output} }}}}\n", workflow)
+
+    def test_branch_image_tags_are_added_once_the_release_is_pushed(self):
+        block = step(RELEASE, "Choose the additional image tags of the prepared release", 6)
+        for line in (
+            "        id: additional_image_tags\n",
+            "        if: always() && steps.published.outputs.published == 'true' && inputs.image-digests != ''\n",
+            "          TAG_LATEST: ${{ steps.published.outputs.tag-latest }}\n",
+            "          TAG_BRANCH: ${{ steps.published.outputs.tag-branch }}\n",
+            "          IMAGE_ADDITIONAL_TAGS: ${{ inputs.image-additional-tags }}\n",
+        ):
+            self.assertIn(line, block)
+        workflow = RELEASE.read_text()
+        self.assertLess(
+            workflow.index("      - name: check published release\n"),
+            workflow.index("      - name: Choose the additional image tags of the prepared release\n"),
+        )
+        self.assertLess(
+            workflow.index("      - name: Choose the additional image tags of the prepared release\n"),
+            workflow.index("      - name: promote prepared release images\n"),
+        )
+        cases = (
+            # tag-latest, tag-branch, image-additional-tags, ref, tags
+            ("true", "true", "dev", "refs/heads/main", "dev,main,refs-heads-main"),
+            ("true", "true", "", "refs/heads/main", "main,refs-heads-main"),
+            ("false", "true", "dev", "refs/heads/release/1.x", "release-1.x,refs-heads-release-1.x"),
+            ("true", "false", "dev,stable", "refs/heads/main", "dev,stable"),
+            ("false", "false", "dev", "refs/heads/main", ""),
+            # A block scalar ends in a line break; the output must stay one line.
+            ("true", "true", "dev\nstable\n", "refs/heads/main", "dev,stable,,main,refs-heads-main"),
+            ("true", "false", "dev\r\n", "refs/heads/main", "dev,,"),
+            # A release started from a tag is pushed to the default branch.
+            ("true", "true", "", "refs/tags/deploy/1", "deploy-1,refs-tags-deploy-1"),
+        )
+        for tag_latest, tag_branch, additional, ref, expected in cases:
+            with self.subTest(tag_latest=tag_latest, tag_branch=tag_branch, additional=additional, ref=ref):
+                with tempfile.TemporaryDirectory() as temp:
+                    output = Path(temp) / "output"
+                    output.touch()
+                    result = run(["bash", "-c", script(block)], temp, git_env(
+                        GITHUB_OUTPUT=str(output), GITHUB_REF=ref, TAG_LATEST=tag_latest, TAG_BRANCH=tag_branch,
+                        IMAGE_ADDITIONAL_TAGS=additional,
+                    ), check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), f"tags={expected}\n")
 
     def test_release_notes_and_tag_follow_the_prepared_release(self):
         update = step(RELEASE, "update github release of the prepared release", 6)

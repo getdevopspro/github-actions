@@ -13,8 +13,12 @@ inputs:
     description: 'The released version; the tag without it is the prefix that selects the release tags to compare'
     required: false
     default: ''
+  branch:
+    description: 'The branch the release was pushed to; when empty, only the newest release takes the branch image tags'
+    required: false
+    default: ''
   token:
-    description: 'Token used to read the tags of the remote; leave empty when the checkout kept its credentials'
+    description: 'Token used to read the tags and branches of the remote; leave empty when the checkout kept its credentials'
     required: false
     default: ''
 outputs:
@@ -30,6 +34,9 @@ outputs:
   tag-minor:
     description: 'false when a newer release with the same major and minor version exists'
     value: ${{ steps.state.outputs.tag-minor }}
+  tag-branch:
+    description: 'true when the release is published and is the newest release of its branch: the newest release tag, or the commit the branch still points to'
+    value: ${{ steps.state.outputs.tag-branch }}
 runs:
   using: "composite"
   steps:
@@ -43,5 +50,6 @@ runs:
         RELEASE_TAG: ${{ inputs.tag }}
         RELEASE_COMMIT_SHA: ${{ inputs.commit-sha }}
         RELEASE_VERSION: ${{ inputs.version }}
+        RELEASE_BRANCH: ${{ inputs.branch }}
         RELEASE_TOKEN: ${{ inputs.token }}
       run: bash "${RELEASE_ACTION_PATH}/state.sh"

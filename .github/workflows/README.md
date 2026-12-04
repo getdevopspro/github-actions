@@ -83,7 +83,7 @@ The commit and tag stay in the job's checkout; this workflow pushes nothing. The
 
 The release commit is the commit that is built. `commit-sha`, `BUILD_COMMIT_SHA`, the `org.opencontainers.image.revision` label, the Sentry release name, a full-SHA image tag and a `sha-` image tag name it. `source-commit-sha` is the checked-out commit, which the `type=sha` image tags still name. In pre and post commands, reference images by `$BUILD_COMMIT_SHA`, not by `github.sha`.
 
-The images get the `org.opencontainers.image.version` label with the release version, after the caller's `meta-labels`.
+The images get the `org.opencontainers.image.version` label with the release version, after the caller's `meta-labels`. They do not get the tags named after the run's ref: the branch or tag name and the full ref, such as `main` and `refs-heads-main`. The Release workflow adds those once the release is pushed, when its call gets `image-digests`. So a release started from a tag no longer gets `latest` from the build either; promotion adds it when the release is the newest. `meta-tags` that the caller adds are pushed with the build as before. Without these tags, Docker Metadata's version, which the `DOCKER_META_VERSION` build argument carries, is the checked-out commit's full SHA instead of the branch or tag name.
 
 The job fails:
 
@@ -93,7 +93,7 @@ The job fails:
 
 Before it calculates the version, the job removes local tags that are not on the remote. A runner that keeps its workspace still has the tag of a release that was prepared and never pushed, and the next version must not count it.
 
-A release that is prepared and then not published, for example because its branch moved, leaves images whose SHA tags, labels and Sentry release name refer to a commit and version that are not on the remote. Those images get no version tag.
+A release that is prepared and then not published, for example because its branch moved, leaves images whose SHA tags, labels and Sentry release name refer to a commit and version that are not on the remote. Those images get no version tag and no branch tag.
 
 ```yaml
 jobs:
@@ -372,6 +372,8 @@ Promotion and the GitHub release run only when the tag is on the remote at the r
 | After the push | The commit and tag are on the remote | A cancelled run still promotes the images and updates the GitHub release. After a failure or a lost runner, re-run the failed jobs: the job finds the tag, skips the push and finishes the release |
 
 A release that is finished after a newer one gets its exact version tag only. It does not take `latest`, `X`, `X.Y`, the additional image tags or the GitHub latest-release mark back. The `tag-latest`, `tag-major` and `tag-minor` outputs report this, so that jobs that deploy or move tags after this workflow can skip an older release.
+
+Promotion also adds the image tags named after the run's ref, which the Build workflow leaves off a release's images: the branch or tag name and the full ref, such as `main` and `refs-heads-main`. They go to the newest release of the branch: the release takes them when it is the newest release (`tag-latest`) or when the branch still points to its commit, as on a maintenance branch. A release finished after a newer release of its branch does not take them back. The tags of a release that does not take them keep naming the image of the branch's previous release.
 
 The inputs that calculate a version or change files (`version-*`, `git-user-*` and the changelog options other than `changelog-output`) are not used here; set them on the Build workflow. The release notes are the ones that workflow generated. `make-target-pre-push` and `push-git: false` are refused, and `download-artifact` downloads after the push.
 
