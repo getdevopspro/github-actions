@@ -93,8 +93,9 @@ filter_commits = false
 fail_on_unmatched_commit = false
 # An array of link parsers for extracting external references, and turning them into URLs, using regex.
 link_parsers = []
-# Include only the tags that belong to the current branch.
-use_branch_tags = false
+# Include only the tags that belong to the current branch, so that a tag made on another branch
+# does not become the previous release in a heading's compare link.
+use_branch_tags = true
 # Order releases topologically instead of chronologically.
 topo_order = false
 # Order commits topologically instead of chronologically.

@@ -8,9 +8,11 @@ With `prepend: 'true'` (the default), release notes cover `previous-version..HEA
 
 The `content` output, step summary, and uploaded artifact contain the current release notes, even when the changelog file is initialized with older history. The reusable Release workflow uses this `content` as the GitHub release body. The generated changelog file is staged for committing.
 
-When `previous-version` is `0.0.0` and that ref does not exist, the action treats the release as the first release. It warns in the workflow log, includes the first commit by passing the resolved `HEAD` SHA to git-cliff, and disables prepend for that run. Its initial changelog and release notes cover the same history. Explicit `prepend: 'false'` otherwise retains the `previous-version..version` range and overwrites the changelog; both refs must exist.
+When `previous-version` is `0.0.0` and that ref does not exist, the action treats the release as the first release. It warns in the workflow log, includes the first commit by passing the resolved `HEAD` SHA to git-cliff, and disables prepend for that run. Its initial changelog and release notes cover the same history. Explicit `prepend: 'false'` otherwise retains the `previous-version..version` range and overwrites the changelog; both refs must exist, and `version` must be in the history of the checked-out commit.
 
 Checkout must include the required history and tags. Configuration filters and additional git-cliff arguments still apply to both the changelog and the release notes.
+
+The default `cliff.toml` sets `use_branch_tags = true`: only tags on the checked-out commit's history count as releases, so a tag made on another branch does not appear as the previous release in a heading's compare link.
 
 ```yaml
 steps:
