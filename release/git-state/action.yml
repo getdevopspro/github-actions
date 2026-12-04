@@ -1,0 +1,47 @@
+name: Release Git State
+description: 'Report whether the release tag is on the remote and which moving image tags the release may take'
+inputs:
+  tag:
+    description: 'The release tag; the release counts as not published when empty'
+    required: false
+    default: ''
+  commit-sha:
+    description: 'The commit the tag must point to on the remote; the release counts as not published when empty'
+    required: false
+    default: ''
+  version:
+    description: 'The released version; the tag without it is the prefix that selects the release tags to compare'
+    required: false
+    default: ''
+  token:
+    description: 'Token used to read the tags of the remote; leave empty when the checkout kept its credentials'
+    required: false
+    default: ''
+outputs:
+  published:
+    description: 'true when the tag is on the remote at the expected commit'
+    value: ${{ steps.state.outputs.published }}
+  tag-latest:
+    description: 'false when a newer release tag exists, so this release must not take latest'
+    value: ${{ steps.state.outputs.tag-latest }}
+  tag-major:
+    description: 'false when a newer release with the same major version exists'
+    value: ${{ steps.state.outputs.tag-major }}
+  tag-minor:
+    description: 'false when a newer release with the same major and minor version exists'
+    value: ${{ steps.state.outputs.tag-minor }}
+runs:
+  using: "composite"
+  steps:
+    - name: Check published release
+      id: state
+      # A caller runs this action after failures and cancellations; the check must run then too.
+      if: always()
+      shell: bash
+      env:
+        RELEASE_ACTION_PATH: ${{ github.action_path }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_COMMIT_SHA: ${{ inputs.commit-sha }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        RELEASE_TOKEN: ${{ inputs.token }}
+      run: bash "${RELEASE_ACTION_PATH}/state.sh"
