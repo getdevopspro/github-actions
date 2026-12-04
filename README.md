@@ -22,7 +22,7 @@ See [.github/workflows/README.md](.github/workflows/README.md) for the reusable 
 - [Build](.github/workflows/README.md#build) - builds and optionally publishes Docker Buildx Bake images.
 - [Go Lint](.github/workflows/README.md#go-lint) - runs GolangCI-Lint with a pinned Go toolchain.
 - [Create Pull Request](.github/workflows/README.md#create-pull-request) - checks out a target repository, runs a command, and opens or updates a PR.
-- [Release](.github/workflows/README.md#release) - calculates a version, updates version files, optionally promotes images, generates a changelog, tags, and publishes a GitHub release; or publishes a release that the Build workflow prepared and then promotes its images.
+- [Release](.github/workflows/README.md#release) - calculates a version, updates version files, generates a changelog, tags, and publishes a GitHub release; or publishes a release that the Build workflow prepared and then promotes its images, which a release with images requires.
 - [Sentry Release](.github/workflows/README.md#sentry-release) - registers a release and its commits with Sentry after the Release workflow.
 
 ## Composite Actions
@@ -73,6 +73,48 @@ when lookup is disabled. Command and image jobs retain their permissions.
 See the [workflow inputs](.github/workflows/README.md#baselines).
 See the [baseline example](build/baseline/README.md#usage) and
 [comparison contract](build/report/publish/README.md#coverage-comparisons).
+
+## Release image promotion migration
+
+When upgrading to a release containing this change, a Release workflow call that
+passes `image-digests` must publish a release that the Build workflow prepared.
+Otherwise the Release job fails at its first step, before it checks out,
+calculates or pushes anything. Release calls without `image-digests` are
+unchanged.
+
+To move a caller:
+
+1. In the Build call, set `release-prepare: true` for the events that release,
+   never for pull requests. Give it the release inputs that the Release call had:
+   the version inputs (`version-strategy`, `version-semver-*`,
+   `version-tag-prefix` and the version files), `git-add-files`,
+   `git-user-name`, `git-user-email` and the `changelog-*` options. When the
+   Release call set `version-output-format`, set that value as
+   `release-version-output-format`.
+2. In the Release call, set `publish-prepared-release: true` and
+   `prepared-release: ${{ needs.build.outputs.prepared-release }}`. Keep
+   `git-add-files` and `changelog-output` with the values the Build call has:
+   together they list the only files the release commit may change. Also keep
+   the inputs that publish: `image-digests`, `image-additional-tags`, the
+   registry inputs, the `download-artifact*` options and the `update-release-*`
+   options. A prepared release refuses `make-target-pre-push` and
+   `push-git: false`.
+3. Pin both workflows to the same version. A local wrapper workflow around the
+   Build workflow that a pull-request workflow also calls needs a boolean input,
+   false by default, that only the release workflow sets to true. Pass that
+   input as `release-prepare`, and forward the `prepared-release` output. A
+   release started by hand with `workflow_dispatch` then prepares its release
+   too.
+4. Jobs that run after the Release call and tag or deploy its images, such as
+   a copy to another registry, should pass the Release workflow's
+   `tag-latest`, `tag-major` and `tag-minor` outputs to
+   [Buildx Bake Promote](buildx-bake/promote/README.md), or skip when
+   `tag-latest` is `false`. A re-run can now finish an older release after a
+   newer one, and those tags must not move back to it.
+
+See [Prepared releases](.github/workflows/README.md#prepared-releases) for an
+example and [Publishing a prepared release](.github/workflows/README.md#publishing-a-prepared-release)
+for the checks and for how to continue a release that stopped.
 
 ## Common Entry Points
 

@@ -111,7 +111,7 @@ on:
         default: true
         type: boolean
       publish-prepared-release:
-        description: 'Publish the release that the Build workflow prepared with release-prepare, instead of calculating a version and committing here; requires prepared-release'
+        description: 'Publish the release that the Build workflow prepared with release-prepare, instead of calculating a version and committing here; requires prepared-release. Required with image-digests'
         required: false
         default: false
         type: boolean
@@ -175,7 +175,7 @@ on:
         default: ${{ github.actor }}
         type: string
       image-digests:
-        description: 'JSON with all merged image manifest digests'
+        description: 'JSON with all merged image manifest digests, promoted after the prepared release is pushed; requires publish-prepared-release'
         required: false
         type: string
       image-additional-tags:
@@ -286,6 +286,15 @@ jobs:
       tag-major: ${{ steps.published.outputs.tag-major }}
       tag-minor: ${{ steps.published.outputs.tag-minor }}
     steps:
+      # Without a prepared release, the images were built before the release commit existed, and promoting
+      # them here would add version tags before a push that can still be rejected.
+      - name: Require a prepared release to promote images
+        if: inputs.image-digests != '' && !inputs.publish-prepared-release
+        shell: bash
+        run: |
+          echo '::error::image-digests needs publish-prepared-release: true. This workflow promotes images only for a release that the Build workflow prepared: set release-prepare: true on the Build workflow, and pass its prepared-release output here with publish-prepared-release: true. See "Release image promotion migration" in the root README.md of the repository that provides this workflow' >&2
+          exit 1
+
       - name: Validate versioning strategy
         shell: bash
         env:
@@ -447,17 +456,6 @@ jobs:
           version-package-lock: ${{ inputs.version-package-lock }}
           version-script: ${{ inputs.version-script }}
           version-chart: ${{ inputs.version-chart }}
-
-      - name: promote container images
-        if: inputs.image-digests != '' && !inputs.publish-prepared-release
-        uses: $/buildx-bake/promote
-        with:
-          version: ${{ steps.release_version.outputs.version }}
-          image-digests: ${{ inputs.image-digests }}
-          registry: ${{ inputs.registry }}
-          registry-username: ${{ inputs.registry-username }}
-          registry-password: ${{ secrets.registry-password || secrets.GITHUB_TOKEN }}
-          additional-tags: ${{ inputs.image-additional-tags }}
 
       - name: run make target before push
         if: inputs.make-target-pre-push != '' && !inputs.publish-prepared-release

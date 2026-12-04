@@ -916,7 +916,7 @@ class ReleaseFlowTests(unittest.TestCase):
         order = [
             workflow.index(f"      - name: {name}\n") for name in (
                 "checkout repository", "Download artifact", "Determine commit SHA", "Select version outputs",
-                "set version in file", "promote container images", "run make target before push", "release changelog",
+                "set version in file", "run make target before push", "release changelog",
                 "push git version", "update github release",
             )
         ]
@@ -929,7 +929,6 @@ class ReleaseFlowTests(unittest.TestCase):
         for name, condition in (
             ("Download artifact", "inputs.download-artifact && !inputs.publish-prepared-release"),
             ("set version in file", "${{ !inputs.publish-prepared-release }}"),
-            ("promote container images", "inputs.image-digests != '' && !inputs.publish-prepared-release"),
             ("run make target before push", "inputs.make-target-pre-push != '' && !inputs.publish-prepared-release"),
             ("release changelog", "inputs.changelog-enabled && !inputs.publish-prepared-release"),
             ("push git version", "inputs.push-git && !inputs.publish-prepared-release"),
@@ -942,6 +941,25 @@ class ReleaseFlowTests(unittest.TestCase):
             " || steps.release_version_calver.outputs.version }}\n",
             step(RELEASE, "Select version outputs", 6),
         )
+
+    def test_images_are_promoted_only_for_a_prepared_release(self):
+        workflow = RELEASE.read_text()
+        name = "Require a prepared release to promote images"
+        # The first step, so the job fails before it checks out, calculates or pushes anything.
+        steps = workflow.split("\n    steps:\n", 1)[1]
+        self.assertEqual(re.search(r"^      - (.*)$", steps, re.M).group(1), f"name: {name}")
+        block = step(RELEASE, name, 6)
+        self.assertIn("        if: inputs.image-digests != '' && !inputs.publish-prepared-release\n", block)
+        self.assertNotIn("continue-on-error", block)
+        with tempfile.TemporaryDirectory() as temp:
+            result = run(["bash", "-c", script(block)], temp, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("::error::image-digests needs publish-prepared-release: true.", result.stderr)
+        section = re.search(r'See "([^"]+)" in the root README\.md', result.stderr).group(1)
+        self.assertIn(f"\n## {section}\n", (ROOT / "README.md").read_text())
+        # The one promotion left waits until the prepared release is on the remote.
+        self.assertEqual(workflow.count("uses: $/buildx-bake/promote\n"), 1)
+        self.assertIn("        uses: $/buildx-bake/promote\n", step(RELEASE, "promote prepared release images", 6))
 
     def test_prepared_release_checkout_keeps_no_credentials(self):
         checkout = step(RELEASE, "checkout repository", 6)
