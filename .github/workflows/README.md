@@ -79,7 +79,7 @@ Set `release-prepare: true` for the events that release, so the images are built
 2. Writes the version into the version files and, with `changelog-enabled: true`, generates the changelog. The `changelog-*` options are the ones the Release workflow has.
 3. Commits the files in `git-add-files` and the changelog as `chore: bump version to <tag>`, authored by `git-user-name` and `git-user-email`, and creates the lightweight release tag. When nothing is staged, the tag names the checked-out commit.
 
-The commit and tag stay in the job's checkout; this workflow pushes nothing. The Release call of the same run must publish them: pass it `publish-prepared-release: true` and the `prepared-release` output, and use the same version of both workflows. That workflow pushes the commit and tag after the build and only then promotes the images; see [Publishing a prepared release](#publishing-a-prepared-release). A Release call without these inputs would calculate the version again and release a commit of its own, not the one that was built.
+The commit and tag stay in the job's checkout; this workflow pushes nothing. The Release call of the same run must publish them: pass it `publish-prepared-release: true` and the `prepared-release` output, and use the same version of both workflows. That workflow pushes the commit and tag after the build and only then promotes the images; see [Publishing a prepared release](#publishing-a-prepared-release). A Release call without these inputs fails when it gets `image-digests`; without images, it would calculate the version again and release a commit of its own, not the one that was built.
 
 The release commit is the commit that is built. `commit-sha`, `BUILD_COMMIT_SHA`, the `org.opencontainers.image.revision` label, the Sentry release name, a full-SHA image tag and a `sha-` image tag name it. `source-commit-sha` is the checked-out commit, which the `type=sha` image tags still name. In pre and post commands, reference images by `$BUILD_COMMIT_SHA`, not by `github.sha`.
 
@@ -323,13 +323,13 @@ jobs:
 
 File: `release.yml`
 
-Calculates the release version, updates supported version files, optionally downloads build artifacts, can promote container image manifests, optionally generates a changelog, pushes release commits and tags, and can create or update a GitHub release.
+Calculates the release version, updates supported version files, optionally downloads build artifacts, optionally generates a changelog, pushes release commits and tags, and can create or update a GitHub release.
 
-It can instead publish a release that the Build workflow prepared; see [Publishing a prepared release](#publishing-a-prepared-release). Prefer that for releases that build images. Without it, the images are built before the release commit exists, so the tag names a commit that was not built, and they are promoted before the commit and tag are pushed, so a rejected push leaves version tags on images of a release that did not happen.
+It can instead publish a release that the Build workflow prepared; see [Publishing a prepared release](#publishing-a-prepared-release). A release that promotes images must do that: when `image-digests` is set without `publish-prepared-release: true`, the job fails at its first step, before it checks out, calculates or pushes anything. Without a prepared release, the images are built before the release commit exists, so the tag would name a commit that was not built. To move a caller, see [Release image promotion migration](../../README.md#release-image-promotion-migration).
 
 With changelog generation and prepend enabled, a missing changelog is initialized from the history reachable from `HEAD`. The workflow's `changelog` output and GitHub release body contain only the current release notes; historical sections are kept in the changelog file. The `commit-sha` output is the checked-out commit the release is made from. When the release has changes to commit (version files, the changelog or other `git-add-files`), the tag points to the version-bump commit made on top of it. Only staged files are committed: untracked files are ignored, and the job fails when tracked files changed but none is staged. See the [changelog action](../../release/changelog/README.md) for initial-release and range behavior.
 
-`version-strategy` accepts `semver` (default) or `calver`. Both strategies feed the same version-file, image promotion, changelog, tag, and release steps. CalVer defaults to UTC `YYYY.M.PATCH`; `version-semver-previous` and `version-semver-next` are SemVer-only inputs. Keep `fetch-depth: 0` and `fetch-tags: true` for a complete tag history, or provide all tags when disabling checkout. Calculation reads repository contents; this workflow retains its existing `contents: write` and `packages: write` permissions for release and image publication.
+`version-strategy` accepts `semver` (default) or `calver`. Both strategies feed the same version-file, changelog, tag, and release steps. CalVer defaults to UTC `YYYY.M.PATCH`; `version-semver-previous` and `version-semver-next` are SemVer-only inputs. Keep `fetch-depth: 0` and `fetch-tags: true` for a complete tag history, or provide all tags when disabling checkout. Calculation reads repository contents; this workflow retains its existing `contents: write` and `packages: write` permissions for release and image publication.
 
 ```yaml
 jobs:
@@ -351,7 +351,7 @@ To commit a plain version file with the release, set `version-file: VERSION` and
 
 ### Publishing a prepared release
 
-Set `publish-prepared-release: true` and pass the Build workflow's `prepared-release` output when the Build workflow ran with [`release-prepare`](#prepared-releases). The job then publishes the commit that was built, in this order: it pushes the release commit and tag together, promotes the images, and creates or updates the GitHub release. It calculates no version and runs no repository code. `version`, `commit-sha` and `changelog` come from the prepared release, and `commit-sha` is the commit the tag points to.
+Set `publish-prepared-release: true` and pass the Build workflow's `prepared-release` output when the Build workflow ran with [`release-prepare`](#prepared-releases). A release that passes `image-digests` requires it. The job then publishes the commit that was built, in this order: it pushes the release commit and tag together, promotes the images, and creates or updates the GitHub release. It calculates no version and runs no repository code. `version`, `commit-sha` and `changelog` come from the prepared release, and `commit-sha` is the commit the tag points to.
 
 The job pushes the prepared commit only when all of the following hold. Otherwise it pushes nothing, promotes nothing and fails with the reason.
 
