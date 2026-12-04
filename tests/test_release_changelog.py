@@ -204,6 +204,28 @@ class ChangelogTests(unittest.TestCase):
         self.assertEqual(self.changelog.read_text(), content)
         self.assert_staged_changelog()
 
+    def test_tag_on_another_branch_is_not_the_previous_release(self):
+        self.add_release_history()
+        self.git("checkout", "--quiet", "-b", "scratch", "v2026.8.1")
+        # Committed after the current release commit, so it is the newest tag by commit time.
+        self.commit("fix: scratch branch marker")
+        self.git("tag", "v2026.8.5")
+        self.git("checkout", "--quiet", "-")
+        for detached in (False, True):
+            with self.subTest(detached=detached):
+                if detached:
+                    self.git("checkout", "--quiet", "--detach")
+                self.git("reset", "--quiet")
+                self.changelog.unlink(missing_ok=True)
+                self.github_output.unlink(missing_ok=True)
+                self.summary.unlink(missing_ok=True)
+                result = self.run_action()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                content = self.assert_release_outputs()
+                self.assertRegex(content, r"/compare/v2026\.8\.1\.\.v2026\.9\.0\)")
+                self.assertNotIn("v2026.8.5", content)
+                self.assertNotIn("v2026.8.5", self.changelog.read_text())
+
     def test_invalid_previous_ref_fails_without_initializing_changelog(self):
         self.add_release_history()
         result = self.run_action(PREVIOUS_VERSION="v-does-not-exist")
