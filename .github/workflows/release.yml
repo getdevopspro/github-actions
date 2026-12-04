@@ -567,6 +567,7 @@ jobs:
           tag: ${{ steps.prepared.outputs.tag }}
           commit-sha: ${{ steps.prepared.outputs.commit-sha }}
           version: ${{ steps.prepared.outputs.version }}
+          branch: ${{ github.ref_type == 'tag' && github.event.repository.default_branch || github.ref_name }}
           token: ${{ github.token }}
 
       # After the push, so that an artifact cannot change the checkout the release is pushed from.
@@ -578,6 +579,36 @@ jobs:
           path: ${{ inputs.download-artifact-path }}
           pattern: ${{ inputs.download-artifact-pattern }}
           merge-multiple: ${{ inputs.download-artifact-merge-multiple }}
+
+      # The Build workflow leaves the tags named after the run's ref off a release's images, so that they
+      # name an image only once its release is on the branch. These are the same names: the branch or tag
+      # name (type=ref) and the full ref (type=raw), with what docker/metadata-action replaces in a tag.
+      # They follow the newest release of the branch; the image-additional-tags follow latest.
+      - name: Choose the additional image tags of the prepared release
+        id: additional_image_tags
+        if: always() && steps.published.outputs.published == 'true' && inputs.image-digests != ''
+        shell: bash
+        env:
+          TAG_LATEST: ${{ steps.published.outputs.tag-latest }}
+          TAG_BRANCH: ${{ steps.published.outputs.tag-branch }}
+          IMAGE_ADDITIONAL_TAGS: ${{ inputs.image-additional-tags }}
+        run: |
+          set -euo pipefail
+          tag_name() { sed -E 's/[^a-zA-Z0-9._-]+/-/g' <<< "$1"; }
+          tags=()
+          if [[ "${TAG_LATEST}" == true && -n "${IMAGE_ADDITIONAL_TAGS}" ]]; then
+            # The step output is one line; promote splits the tags on commas and drops empty ones.
+            additional="${IMAGE_ADDITIONAL_TAGS//$'\n'/,}"
+            tags+=("${additional//$'\r'/,}")
+          fi
+          if [[ "${TAG_BRANCH}" == true ]]; then
+            case "${GITHUB_REF}" in
+              refs/heads/*) tags+=("$(tag_name "${GITHUB_REF#refs/heads/}")") ;;
+              refs/tags/*) tags+=("$(tag_name "${GITHUB_REF#refs/tags/}")") ;;
+            esac
+            tags+=("$(tag_name "${GITHUB_REF}")")
+          fi
+          printf 'tags=%s\n' "$(IFS=,; echo "${tags[*]}")" >> "${GITHUB_OUTPUT}"
 
       - name: promote prepared release images
         if: always() && steps.published.outputs.published == 'true' && inputs.image-digests != ''
@@ -592,7 +623,7 @@ jobs:
           tag-latest: ${{ steps.published.outputs.tag-latest }}
           tag-major: ${{ steps.published.outputs.tag-major }}
           tag-minor: ${{ steps.published.outputs.tag-minor }}
-          additional-tags: ${{ steps.published.outputs.tag-latest == 'true' && inputs.image-additional-tags || '' }}
+          additional-tags: ${{ steps.additional_image_tags.outputs.tags }}
 
       - name: update github release of the prepared release
         if: always() && steps.published.outputs.published == 'true' && inputs.update-release-enabled
