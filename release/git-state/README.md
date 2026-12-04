@@ -9,12 +9,12 @@ Use it after the step that pushes a release, with `if: always()`, and make the s
 ```yaml
 steps:
   - id: push
-    uses: getdevopspro/github-actions/release/git-push@v14.0.0
+    uses: getdevopspro/github-actions/release/git-push@v15.0.0
     with:
       version: 1.2.3
   - id: state
     if: always()
-    uses: getdevopspro/github-actions/release/git-state@v14.0.0
+    uses: getdevopspro/github-actions/release/git-state@v15.0.0
     with:
       tag: ${{ steps.push.outputs.tag }}
       commit-sha: ${{ steps.push.outputs.commit-sha }}

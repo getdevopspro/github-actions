@@ -1,3 +1,20 @@
+## [v15.0.0](https://github.com/getdevopspro/github-actions/compare/v14.0.0..v15.0.0) - 2026-12-04
+
+### Features
+
+- _(release)_ Add actions to prepare, publish and check a release ([`b6ad77a`](https://github.com/getdevopspro/github-actions/commit/b6ad77a8cf251d77c39a68c18d3c64bdccb2a0b3))
+- _(release)_ Publish a release that the Build workflow prepared ([`f03593b`](https://github.com/getdevopspro/github-actions/commit/f03593bd18f596d018bfd4fb088e401b774db461))
+- _(build)_ Prepare the release commit before the build ([`c8d744d`](https://github.com/getdevopspro/github-actions/commit/c8d744db7f0a7ac9a7e75d6ae79da25d5dfa93a9))
+- _(release)_ [**breaking**] Require a prepared release to promote images ([`4add887`](https://github.com/getdevopspro/github-actions/commit/4add887692eea74ec7cc8341c8adf2628256fd2b))
+
+### Bug Fixes
+
+- _(release)_ Stop git-state at the first failed command ([`c7f575a`](https://github.com/getdevopspro/github-actions/commit/c7f575a2877156563fcd7b568f8d87d5802e2029))
+
+### Documentation
+
+- Describe prepared releases and how to continue a stopped one ([`36c8ae5`](https://github.com/getdevopspro/github-actions/commit/36c8ae526945e17c4889341645968c9383a5da46))
+
 ## [v14.0.0](https://github.com/getdevopspro/github-actions/compare/v13.3.0..v14.0.0) - 2026-12-02
 
 ### Features
