@@ -729,6 +729,15 @@ class GitStateTests(ReleaseRepositoryTestCase):
         self.assertIn("it is unknown whether v1.2.3 was published", result.stderr)
         self.assertEqual(outputs["published"], "false")
 
+    def test_outputs_that_cannot_be_written_fail_instead_of_skipping_the_promotion(self):
+        self.release("v1.2.3")
+        result = run(["bash", str(STATE_SCRIPT)], self.work, git_env(
+            GITHUB_OUTPUT=str(self.root / "missing" / "output"),
+            RELEASE_TAG="v1.2.3", RELEASE_COMMIT_SHA=self.git("rev-parse", "HEAD"), RELEASE_VERSION="1.2.3",
+        ), check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("published=true", result.stdout)
+
     def test_token_is_not_left_in_the_checkout(self):
         self.release("v1.2.3")
         outputs = self.state("v1.2.3", self.git("rev-parse", "HEAD"), RELEASE_TOKEN="synthetic-token-value")
