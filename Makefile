@@ -62,6 +62,7 @@ test-all-green:
 .PHONY: test-release-workflow
 test-release-workflow:
 	python3 -B -m unittest discover -s tests -p 'test_release_workflow.py' -v
+	python3 -B -m unittest discover -s tests -p 'test_build_release_prepare.py' -v
 
 .PHONY: test-sentry-release
 test-sentry-release:

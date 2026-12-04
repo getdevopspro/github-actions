@@ -14,8 +14,14 @@ on:
         description: 'Detected or calculated version'
         value: ${{ jobs.prepare.outputs.version }}
       commit-sha:
-        description: 'The checked-out commit SHA the images are built from'
+        description: 'The commit SHA the images are built from: the checked-out commit, or the release commit that release-prepare created on top of it'
         value: ${{ jobs.prepare.outputs.commit-sha }}
+      source-commit-sha:
+        description: 'The checked-out commit SHA; differs from commit-sha only when release-prepare created a release commit'
+        value: ${{ jobs.prepare.outputs.source-commit-sha }}
+      prepared-release:
+        description: 'JSON that describes the release prepared with release-prepare, for the prepared-release input of the Release workflow; empty otherwise'
+        value: ${{ jobs.prepare.outputs.prepared-release }}
       sentry-release:
         description: 'The Sentry release name passed to the image build, when sentry-release-package is set'
         value: ${{ jobs.prepare.outputs.sentry-release }}
@@ -83,6 +89,73 @@ on:
         description: 'Set version in chart named as input'
         required: false
         type: string
+      release-prepare:
+        description: 'Prepare the release in this workflow: calculate the release version, commit the release files and tag the commit in the local checkout, and build from that commit. The Release workflow publishes it with publish-prepared-release. Not allowed for pull request events'
+        required: false
+        default: false
+        type: boolean
+      release-version-output-format:
+        description: 'Output template used instead of version-output-format when release-prepare is true'
+        required: false
+        default: '{{.Major}}.{{.Minor}}.{{.Patch}}'
+        type: string
+      git-user-name:
+        description: 'The git user name for the release commit that release-prepare creates'
+        required: false
+        type: string
+        default: 'github-actions[bot]'
+      git-user-email:
+        description: 'The git user email for the release commit that release-prepare creates'
+        required: false
+        type: string
+        default: '41898282+github-actions[bot]@users.noreply.github.com'
+      git-add-files:
+        description: 'The files to add to the release commit that release-prepare creates, separated by whitespace'
+        required: false
+        type: string
+      changelog-enabled:
+        description: 'With release-prepare, generate the release changelog and add it to the release commit'
+        required: false
+        type: boolean
+        default: false
+      changelog-token:
+        description: 'GitHub token for changelog generation (defaults to current GitHub token)'
+        required: false
+        type: string
+      changelog-output:
+        description: 'Output file path for the generated changelog; pass the same value to the Release workflow'
+        required: false
+        type: string
+        default: 'CHANGELOG.md'
+      changelog-config:
+        description: 'Path to the cliff.toml config file passed to git-cliff'
+        required: false
+        type: string
+        default: ''
+      changelog-args:
+        description: 'Additional arguments to pass to git-cliff'
+        required: false
+        type: string
+      changelog-prepend:
+        description: 'Prepend the generated changelog to the output file instead of overwriting it'
+        required: false
+        type: boolean
+        default: true
+      changelog-git-cliff-version:
+        description: 'git-cliff version to install (defaults to latest)'
+        required: false
+        type: string
+        default: 'latest'
+      changelog-version-prefix:
+        description: 'Prefix to trim from version tags when generating changelog (e.g. "v")'
+        required: false
+        type: string
+        default: 'v'
+      changelog-use-emojis:
+        description: 'Include emojis in changelog group headers'
+        required: false
+        type: boolean
+        default: false
       sentry-release-package:
         description: 'Package (letters, digits, dots, underscores, hyphens) for the Sentry release name <package>@<version>+<short sha>, where <short sha> is the first 7 characters of commit-sha; when set, the image build gets the name as the SENTRY_RELEASE build argument'
         required: false
@@ -1020,6 +1093,8 @@ jobs:
     outputs:
       version: ${{ steps.release_version.outputs.version }}
       commit-sha: ${{ steps.determine_sha.outputs.sha }}
+      source-commit-sha: ${{ steps.determine_source_sha.outputs.sha }}
+      prepared-release: ${{ steps.prepared_release.outputs.json }}
       sentry-release: ${{ steps.sentry_release.outputs.name }}
       pre-step-matrix: ${{ steps.prepare_report.outputs.pre-step-matrix }}
       pre-step-names: ${{ steps.prepare_report.outputs.pre-step-names }}
@@ -1040,6 +1115,26 @@ jobs:
             semver|calver) ;;
             *) echo '::error::version-strategy must be semver or calver' >&2; exit 1 ;;
           esac
+
+      - name: Validate release preparation
+        if: inputs.release-prepare
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_VERSION_OUTPUT_FORMAT: ${{ inputs.release-version-output-format }}
+        run: |
+          set -euo pipefail
+          case "${EVENT_NAME}" in
+            pull_request|pull_request_target|merge_group)
+              echo "::error::release-prepare is not allowed for ${EVENT_NAME} events; set it only for the events that release" >&2
+              exit 1
+              ;;
+          esac
+          # An empty format would fall back to version-output-format, which may carry a build suffix.
+          if [[ -z "${RELEASE_VERSION_OUTPUT_FORMAT}" ]]; then
+            echo '::error::release-version-output-format must not be empty' >&2
+            exit 1
+          fi
 
       - name: Resolve pull request checkout
         id: pr_checkout
@@ -1104,14 +1199,33 @@ jobs:
           retention-days: 1
           overwrite: true
 
-      - name: Determine commit SHA
-        id: determine_sha
+      - name: Determine source commit SHA
+        id: determine_source_sha
         shell: bash
         run: |
           set -euo pipefail
           SHA=$(git rev-parse HEAD)
-          echo "Using checked-out commit: ${SHA}"
+          echo "Checked-out commit: ${SHA}"
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the checkout for the release
+        if: inputs.release-prepare
+        shell: bash
+        env:
+          RELEASE_STATE_DIR: ${{ runner.temp }}/release-prepared
+        run: |
+          set -euo pipefail
+          # A persistent runner keeps the tag of a release that was prepared but never pushed. The next
+          # version must not count it. A failed listing must not be treated as a remote without tags.
+          remote_tags="$(git ls-remote --tags --refs origin)"
+          LC_ALL=C comm -23 <(git for-each-ref --format='%(refname)' refs/tags | LC_ALL=C sort) <(cut -f2 <<< "${remote_tags}" | LC_ALL=C sort) | while IFS= read -r ref; do
+            echo "Removing local tag ${ref#refs/tags/}, which is not on the remote"
+            git update-ref -d "${ref}"
+          done
+          # Tracked files that already differ from the checkout are not release changes; see "Verify the release tree".
+          rm -rf "${RELEASE_STATE_DIR}"
+          mkdir -p "${RELEASE_STATE_DIR}"
+          git status --porcelain --untracked-files=no --ignore-submodules=none | LC_ALL=C sort > "${RELEASE_STATE_DIR}/changed-before"
 
       - name: Next semantic version
         id: release_version_semver
@@ -1120,7 +1234,7 @@ jobs:
         with:
           version-semver-previous: ${{ inputs.version-semver-previous }}
           version-semver-next: ${{ inputs.version-semver-next }}
-          version-output-format: ${{ inputs.version-output-format }}
+          version-output-format: ${{ inputs.release-prepare && inputs.release-version-output-format || inputs.version-output-format }}
           version-tag-prefix: ${{ inputs.version-tag-prefix }}
 
       - name: Next calendar version
@@ -1128,7 +1242,7 @@ jobs:
         if: inputs.version-strategy == 'calver'
         uses: $/release/version/calver
         with:
-          version-output-format: ${{ inputs.version-output-format }}
+          version-output-format: ${{ inputs.release-prepare && inputs.release-version-output-format || inputs.version-output-format }}
           version-tag-prefix: ${{ inputs.version-tag-prefix }}
 
       - name: Select version outputs
@@ -1140,6 +1254,60 @@ jobs:
         run: |
           set -euo pipefail
           printf 'version=%s\nprevious-version=%s\n' "${VERSION}" "${PREVIOUS_VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set version in file
+        uses: $/version-file
+        with:
+          version: ${{ steps.release_version.outputs.version }}
+          version-file: ${{ inputs.version-file }}
+          version-galaxy: ${{ inputs.version-galaxy }}
+          version-makefile: ${{ inputs.version-makefile }}
+          version-justfile: ${{ inputs.version-justfile }}
+          version-package: ${{ inputs.version-package }}
+          version-package-lock: ${{ inputs.version-package-lock }}
+          version-script: ${{ inputs.version-script }}
+          version-chart: ${{ inputs.version-chart }}
+
+      - name: Release changelog
+        id: release_changelog
+        if: inputs.release-prepare && inputs.changelog-enabled
+        uses: $/release/changelog
+        with:
+          version: ${{ steps.release_version.outputs.version }}
+          previous-version: ${{ steps.release_version.outputs.previous-version }}
+          token: ${{ inputs.changelog-token }}
+          output: ${{ inputs.changelog-output }}
+          config: ${{ inputs.changelog-config }}
+          args: ${{ inputs.changelog-args }}
+          prepend: ${{ inputs.changelog-prepend }}
+          git-cliff-version: ${{ inputs.changelog-git-cliff-version }}
+          use-emojis: ${{ inputs.changelog-use-emojis }}
+          version-prefix: ${{ inputs.changelog-version-prefix }}
+          artifact-name: ${{ inputs.source-artifact-name }}-release-changelog
+
+      # The release commit is made before the build, so the images are built from the commit that the
+      # release tag names. It stays in this checkout; the Release workflow pushes it after the build.
+      - name: Create release commit
+        id: release_commit
+        if: inputs.release-prepare
+        uses: $/release/git-push
+        with:
+          version: ${{ steps.release_version.outputs.version }}
+          version-tag-prefix: ${{ inputs.version-tag-prefix }}
+          git-user-name: ${{ inputs.git-user-name }}
+          git-user-email: ${{ inputs.git-user-email }}
+          git-add-files: ${{ inputs.git-add-files }}
+          push: 'false'
+          bundle-path: ${{ runner.temp }}/release-prepared/release.bundle
+
+      - name: Determine commit SHA
+        id: determine_sha
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA=$(git rev-parse HEAD)
+          echo "Using checked-out commit: ${SHA}"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Name the Sentry release
         id: sentry_release
@@ -1158,18 +1326,39 @@ jobs:
           fi
           printf 'name=%s@%s+%s\n' "${PACKAGE}" "${VERSION}" "${COMMIT_SHA:0:7}" >> "${GITHUB_OUTPUT}"
 
-      - name: Set version in file
-        uses: $/version-file
-        with:
-          version: ${{ steps.release_version.outputs.version }}
-          version-file: ${{ inputs.version-file }}
-          version-galaxy: ${{ inputs.version-galaxy }}
-          version-makefile: ${{ inputs.version-makefile }}
-          version-justfile: ${{ inputs.version-justfile }}
-          version-package: ${{ inputs.version-package }}
-          version-package-lock: ${{ inputs.version-package-lock }}
-          version-script: ${{ inputs.version-script }}
-          version-chart: ${{ inputs.version-chart }}
+      - name: Describe the prepared release
+        id: prepared_release
+        if: inputs.release-prepare
+        shell: bash
+        env:
+          VERSION: ${{ steps.release_version.outputs.version }}
+          TAG: ${{ steps.release_commit.outputs.tag }}
+          TAG_CREATED: ${{ steps.release_commit.outputs.tag-created }}
+          COMMIT_SHA: ${{ steps.release_commit.outputs.commit-sha }}
+          SOURCE_SHA: ${{ steps.release_commit.outputs.source-commit-sha }}
+          BUNDLE_ARTIFACT: ${{ steps.release_commit.outputs.committed == 'true' && format('{0}-release-bundle', inputs.source-artifact-name) || '' }}
+          CHANGELOG_ARTIFACT: ${{ inputs.changelog-enabled && format('{0}-release-changelog', inputs.source-artifact-name) || '' }}
+          CHANGELOG_CONTENT: ${{ steps.release_changelog.outputs.content }}
+        run: |
+          set -euo pipefail
+          if [[ "${TAG_CREATED}" != true ]]; then
+            echo "::error::Tag ${TAG} already exists on the remote, so version ${VERSION} is already released" >&2
+            exit 1
+          fi
+          # Any job of the run can replace an artifact. The checksum travels with the job outputs, so
+          # the Release workflow can tell that the release notes it downloads are the ones made here.
+          # The changelog artifact is this content followed by one line break.
+          changelog_sha256=''
+          if [[ -n "${CHANGELOG_ARTIFACT}" ]]; then
+            changelog_sha256="$(printf '%s\n' "${CHANGELOG_CONTENT}" | sha256sum | cut -d ' ' -f 1)"
+          fi
+          json="$(jq -cn --arg version "${VERSION}" --arg tag "${TAG}" --arg commit "${COMMIT_SHA}" --arg source "${SOURCE_SHA}" \
+            --arg bundle "${BUNDLE_ARTIFACT}" --arg changelog "${CHANGELOG_ARTIFACT}" --arg changelog_sha256 "${changelog_sha256}" \
+            '{version: $version, tag: $tag, "commit-sha": $commit, "source-commit-sha": $source, "bundle-artifact": $bundle, "changelog-artifact": $changelog, "changelog-sha256": $changelog_sha256}')"
+          {
+            printf 'json=%s\n' "${json}"
+            printf 'sha-tag=sha-%s\n' "${COMMIT_SHA:0:7}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Install just
         if: inputs.just-install
@@ -1189,8 +1378,11 @@ jobs:
           registry-image: ${{ inputs.registry-image }}
           docker-version: ${{ inputs.docker-version }}
           compose-version: ${{ inputs.compose-version }}
-          meta-labels:
+          # The generated revision label and the type=sha tags name the commit of the workflow run. A release
+          # commit is built instead of that commit, so the label and one more sha- tag name it; a later label wins.
+          meta-labels: |
             ${{ inputs.meta-labels }}
+            ${{ steps.release_commit.outputs.committed == 'true' && format('org.opencontainers.image.revision={0}', steps.determine_sha.outputs.sha) || '' }}
           meta-tags: |
             type=sha,prefix=,format=long
             type=sha
@@ -1200,6 +1392,7 @@ jobs:
             type=raw,${{ steps.checkout.outputs.ref }}
             type=raw,${{ steps.checkout.outputs.commit }}
             type=raw,${{ steps.determine_sha.outputs.sha }}
+            ${{ steps.release_commit.outputs.committed == 'true' && format('type=raw,{0}', steps.prepared_release.outputs.sha-tag) || '' }}
             ${{ inputs.meta-tags }}
 
       - name: Show image build matrix
@@ -1248,6 +1441,28 @@ jobs:
           echo "Git LFS checkout verification passed."
           echo "Tracked files are hydrated before image build."
 
+      - name: Verify the release tree
+        if: inputs.release-prepare
+        shell: bash
+        env:
+          COMMIT_SHA: ${{ steps.determine_sha.outputs.sha }}
+          RELEASE_STATE_DIR: ${{ runner.temp }}/release-prepared
+        run: |
+          set -euo pipefail
+          # The images are built from this tree. It must be the commit that the release tag names, with
+          # no change that the commit lacks, or the tag would name something that was never built.
+          head="$(git rev-parse HEAD)"
+          if [[ "${head}" != "${COMMIT_SHA}" ]]; then
+            echo "::error::HEAD moved from ${COMMIT_SHA} to ${head} after the release was prepared" >&2
+            exit 1
+          fi
+          changed="$(LC_ALL=C comm -13 "${RELEASE_STATE_DIR}/changed-before" <(git status --porcelain --untracked-files=no --ignore-submodules=none | LC_ALL=C sort))"
+          if [[ -n "${changed}" ]]; then
+            echo '::error::Tracked files changed during release preparation are not in the release commit. Add them to git-add-files:' >&2
+            printf '%s\n' "${changed}" >&2
+            exit 1
+          fi
+
       - name: Upload updated source
         uses: eviden-actions/upload-artifact@v2
         with:
@@ -1256,6 +1471,16 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 1
+
+      - name: Upload release bundle
+        if: steps.release_commit.outputs.committed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.source-artifact-name }}-release-bundle
+          path: ${{ runner.temp }}/release-prepared/release.bundle
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
   pre-steps:
     name: Pre Step
