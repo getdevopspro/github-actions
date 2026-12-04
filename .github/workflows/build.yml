@@ -1380,9 +1380,11 @@ jobs:
           compose-version: ${{ inputs.compose-version }}
           # The generated revision label and the type=sha tags name the commit of the workflow run. A release
           # commit is built instead of that commit, so the label and one more sha- tag name it; a later label wins.
+          # A release's images are labeled with the release version instead of the branch name.
           meta-labels: |
             ${{ inputs.meta-labels }}
             ${{ steps.release_commit.outputs.committed == 'true' && format('org.opencontainers.image.revision={0}', steps.determine_sha.outputs.sha) || '' }}
+            ${{ inputs.release-prepare && format('org.opencontainers.image.version={0}', steps.release_version.outputs.version) || '' }}
           meta-tags: |
             type=sha,prefix=,format=long
             type=sha
