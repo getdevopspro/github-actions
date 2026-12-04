@@ -40,6 +40,8 @@ runs:
   using: "composite"
   steps:
     - name: update github release
+      # Runs unless an earlier step of this action failed, so a cancelled run does not stop an update that has started.
+      if: ${{ !failure() }}
       uses: svenstaro/upload-release-action@v2
       with:
         repo_token: ${{ inputs.token || github.token }}

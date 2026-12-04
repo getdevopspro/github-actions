@@ -14,11 +14,20 @@ on:
         description: 'Detected or calculated version'
         value: ${{ jobs.release.outputs.version }}
       commit-sha:
-        description: 'The checked-out commit SHA the release is made from'
+        description: 'The checked-out commit SHA the release is made from; with publish-prepared-release, the commit the release tag points to'
         value: ${{ jobs.release.outputs.commit-sha }}
       changelog:
         description: 'The changelog for the released version'
         value: ${{ jobs.release.outputs.changelog }}
+      tag-latest:
+        description: 'With publish-prepared-release: false when a newer release tag exists, so this release did not take latest and the additional image tags; jobs that deploy or move tags after this workflow should check it. Empty otherwise'
+        value: ${{ jobs.release.outputs.tag-latest }}
+      tag-major:
+        description: 'With publish-prepared-release: false when a newer release with the same major version exists. Empty otherwise'
+        value: ${{ jobs.release.outputs.tag-major }}
+      tag-minor:
+        description: 'With publish-prepared-release: false when a newer release with the same major and minor version exists. Empty otherwise'
+        value: ${{ jobs.release.outputs.tag-minor }}
     inputs:
       git-user-name:
         description: 'The git user name'
@@ -31,7 +40,7 @@ on:
         type: string
         default: '41898282+github-actions[bot]@users.noreply.github.com'
       git-add-files:
-        description: 'The files to add to git'
+        description: 'The files to add to git, separated by whitespace. With publish-prepared-release, the only files the prepared release commit may change, besides the changelog'
         required: false
         type: string
       version-strategy:
@@ -101,6 +110,16 @@ on:
         required: false
         default: true
         type: boolean
+      publish-prepared-release:
+        description: 'Publish the release that the Build workflow prepared with release-prepare, instead of calculating a version and committing here; requires prepared-release'
+        required: false
+        default: false
+        type: boolean
+      prepared-release:
+        description: 'The prepared-release output of the Build workflow'
+        required: false
+        default: ''
+        type: string
       checkout_repository:
         description: 'Checkout the repository before release steps'
         required: false
@@ -261,8 +280,11 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.release_version.outputs.version }}
-      commit-sha: ${{ steps.determine_sha.outputs.sha }}
-      changelog: ${{ steps.release_changelog.outputs.content }}
+      commit-sha: ${{ steps.prepared.outputs.commit-sha || steps.determine_sha.outputs.sha }}
+      changelog: ${{ steps.prepared_changelog.outputs.content || steps.release_changelog.outputs.content }}
+      tag-latest: ${{ steps.published.outputs.tag-latest }}
+      tag-major: ${{ steps.published.outputs.tag-major }}
+      tag-minor: ${{ steps.published.outputs.tag-minor }}
     steps:
       - name: Validate versioning strategy
         shell: bash
@@ -276,23 +298,98 @@ jobs:
           esac
 
       - name: validate inputs
-        if: inputs.update-release-enabled && !inputs.changelog-enabled
+        if: inputs.update-release-enabled && !inputs.changelog-enabled && !inputs.publish-prepared-release
         shell: bash
         run: |
           echo "::error::update-release-enabled requires changelog-enabled to be true"
           exit 1
 
+      - name: Read the prepared release
+        id: prepared
+        if: inputs.publish-prepared-release || inputs.prepared-release != ''
+        shell: bash
+        env:
+          PUBLISH_PREPARED_RELEASE: ${{ inputs.publish-prepared-release }}
+          PREPARED_RELEASE: ${{ inputs.prepared-release }}
+          UPDATE_RELEASE_ENABLED: ${{ inputs.update-release-enabled }}
+          CHANGELOG_ENABLED: ${{ inputs.changelog-enabled }}
+          MAKE_TARGET: ${{ inputs.make-target-pre-push }}
+          PUSH_GIT: ${{ inputs.push-git }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$*" >&2
+            exit 1
+          }
+          # Without this switch the job would calculate a second version and make a second commit for a release that is already built.
+          if [[ "${PUBLISH_PREPARED_RELEASE}" != true ]]; then
+            fail 'prepared-release is set but publish-prepared-release is false; set publish-prepared-release to true to publish the release the Build workflow prepared'
+          fi
+          if [[ -z "${PREPARED_RELEASE}" ]]; then
+            fail 'publish-prepared-release is true but prepared-release is empty; pass the prepared-release output of the Build workflow, set release-prepare in that workflow, and use the same version of both workflows'
+          fi
+          field() {
+            jq -er --arg key "$1" 'if type == "object" and (.[$key] | type) == "string" then .[$key] else error("not a string") end' <<< "${PREPARED_RELEASE}" 2> /dev/null
+          }
+          if ! version="$(field version)" || ! tag="$(field tag)" || ! commit_sha="$(field commit-sha)" \
+            || ! source_sha="$(field source-commit-sha)" || ! bundle_artifact="$(field bundle-artifact)" \
+            || ! changelog_artifact="$(field changelog-artifact)" || ! changelog_sha256="$(field changelog-sha256)"; then
+            fail 'prepared-release is not the JSON that the Build workflow produces; use the same version of the Build and Release workflows'
+          fi
+          sha_pattern='^([0-9a-f]{40}|[0-9a-f]{64})$'
+          artifact_pattern='^[A-Za-z0-9._-]*$'
+          if [[ ! "${version}" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ || "${tag}" != *"${version}" ]] || ! git check-ref-format "refs/tags/${tag}"; then
+            fail 'prepared-release has an invalid version or tag'
+          fi
+          if [[ ! "${commit_sha}" =~ ${sha_pattern} || ! "${source_sha}" =~ ${sha_pattern} ]]; then
+            fail 'prepared-release has an invalid commit SHA'
+          fi
+          if [[ ! "${bundle_artifact}" =~ ${artifact_pattern} || ! "${changelog_artifact}" =~ ${artifact_pattern} ]]; then
+            fail 'prepared-release has an invalid artifact name'
+          fi
+          if [[ "${commit_sha}" != "${source_sha}" && -z "${bundle_artifact}" ]]; then
+            fail 'prepared-release names a release commit but no bundle artifact that holds it'
+          fi
+          if [[ -n "${changelog_artifact}" && ! "${changelog_sha256}" =~ ^[0-9a-f]{64}$ ]] || [[ -z "${changelog_artifact}" && -n "${changelog_sha256}" ]]; then
+            fail 'prepared-release has an invalid changelog checksum'
+          fi
+          if [[ "${UPDATE_RELEASE_ENABLED}" == true && -z "${changelog_artifact}" ]]; then
+            fail 'update-release-enabled requires changelog-enabled to be true in the Build workflow that prepared the release'
+          fi
+          # These would be skipped without notice: the release commit already exists.
+          if [[ "${CHANGELOG_ENABLED}" == true && -z "${changelog_artifact}" ]]; then
+            fail 'changelog-enabled is set, but the prepared release has no changelog; set changelog-enabled on the Build workflow'
+          fi
+          if [[ -n "${MAKE_TARGET}" ]]; then
+            fail 'make-target-pre-push does not run for a prepared release, because this job runs no repository code'
+          fi
+          if [[ "${PUSH_GIT}" != true ]]; then
+            fail 'push-git: false cannot publish a prepared release'
+          fi
+          {
+            printf 'version=%s\n' "${version}"
+            printf 'tag=%s\n' "${tag}"
+            printf 'commit-sha=%s\n' "${commit_sha}"
+            printf 'source-commit-sha=%s\n' "${source_sha}"
+            printf 'bundle-artifact=%s\n' "${bundle_artifact}"
+            printf 'changelog-artifact=%s\n' "${changelog_artifact}"
+            printf 'changelog-sha256=%s\n' "${changelog_sha256}"
+          } >> "${GITHUB_OUTPUT}"
+
       - name: checkout repository
         if: inputs.checkout_repository
         uses: actions/checkout@v6
         with:
-          fetch-depth: ${{ inputs.fetch-depth }}
-          fetch-tags: ${{ inputs.fetch-tags }}
-          submodules: ${{ inputs.submodules }}
-          token: ${{ secrets.checkout-token || secrets.GITHUB_TOKEN }}
+          # A prepared release needs only the commit it was built from. Its checkout keeps no credentials,
+          # so the token that may push to the release branch reaches the publish step and no other step.
+          fetch-depth: ${{ inputs.publish-prepared-release && 1 || inputs.fetch-depth }}
+          fetch-tags: ${{ !inputs.publish-prepared-release && inputs.fetch-tags }}
+          submodules: ${{ !inputs.publish-prepared-release && inputs.submodules }}
+          persist-credentials: ${{ !inputs.publish-prepared-release }}
+          token: ${{ !inputs.publish-prepared-release && secrets.checkout-token || secrets.GITHUB_TOKEN }}
 
       - name: Download artifact
-        if: inputs.download-artifact
+        if: inputs.download-artifact && !inputs.publish-prepared-release
         uses: atos-actions/download-artifact@v2
         with:
           name: ${{ inputs.download-artifact-name }}
@@ -311,7 +408,7 @@ jobs:
 
       - id: release_version_semver
         name: next semantic version
-        if: inputs.version-strategy == 'semver'
+        if: inputs.version-strategy == 'semver' && !inputs.publish-prepared-release
         uses: $/release/version/semver
         with:
           version-semver-previous: ${{ inputs.version-semver-previous }}
@@ -321,7 +418,7 @@ jobs:
 
       - id: release_version_calver
         name: next calendar version
-        if: inputs.version-strategy == 'calver'
+        if: inputs.version-strategy == 'calver' && !inputs.publish-prepared-release
         uses: $/release/version/calver
         with:
           version-output-format: ${{ inputs.version-output-format }}
@@ -331,13 +428,14 @@ jobs:
         id: release_version
         shell: bash
         env:
-          VERSION: ${{ steps.release_version_semver.outputs.version || steps.release_version_calver.outputs.version }}
+          VERSION: ${{ steps.prepared.outputs.version || steps.release_version_semver.outputs.version || steps.release_version_calver.outputs.version }}
           PREVIOUS_VERSION: ${{ steps.release_version_semver.outputs.previous-version || steps.release_version_calver.outputs.previous-version }}
         run: |
           set -euo pipefail
           printf 'version=%s\nprevious-version=%s\n' "${VERSION}" "${PREVIOUS_VERSION}" >> "${GITHUB_OUTPUT}"
 
       - name: set version in file
+        if: ${{ !inputs.publish-prepared-release }}
         uses: $/version-file
         with:
           version: ${{ steps.release_version.outputs.version }}
@@ -351,7 +449,7 @@ jobs:
           version-chart: ${{ inputs.version-chart }}
 
       - name: promote container images
-        if: inputs.image-digests != ''
+        if: inputs.image-digests != '' && !inputs.publish-prepared-release
         uses: $/buildx-bake/promote
         with:
           version: ${{ steps.release_version.outputs.version }}
@@ -362,7 +460,7 @@ jobs:
           additional-tags: ${{ inputs.image-additional-tags }}
 
       - name: run make target before push
-        if: inputs.make-target-pre-push != ''
+        if: inputs.make-target-pre-push != '' && !inputs.publish-prepared-release
         shell: bash
         run: |
           echo "run make target: ${{ inputs.make-target-pre-push }}"
@@ -370,7 +468,7 @@ jobs:
 
       - name: release changelog
         id: release_changelog
-        if: inputs.changelog-enabled
+        if: inputs.changelog-enabled && !inputs.publish-prepared-release
         uses: $/release/changelog
         with:
           version: ${{ steps.release_version.outputs.version }}
@@ -386,7 +484,7 @@ jobs:
 
       - name: push git version
         uses: $/release/git-push
-        if: inputs.push-git
+        if: inputs.push-git && !inputs.publish-prepared-release
         id: git_push
         with:
           version: ${{ steps.release_version.outputs.version }}
@@ -396,7 +494,7 @@ jobs:
           git-add-files: ${{ inputs.git-add-files }}
 
       - name: update github release
-        if: inputs.update-release-enabled && inputs.push-git
+        if: inputs.update-release-enabled && inputs.push-git && !inputs.publish-prepared-release
         uses: $/release/update
         with:
           token: ${{ inputs.update-release-token }}
@@ -407,4 +505,107 @@ jobs:
           draft: ${{ inputs.update-release-draft }}
           prerelease: ${{ inputs.update-release-prerelease }}
           make-latest: ${{ inputs.update-release-make-latest }}
+          promote: ${{ inputs.update-release-promote }}
+
+      # The steps below publish a release that the Build workflow prepared.
+      - name: Download the prepared changelog
+        if: steps.prepared.outputs.changelog-artifact != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.prepared.outputs.changelog-artifact }}
+          path: ${{ runner.temp }}/release-prepared/changelog
+
+      - name: Read the prepared changelog
+        id: prepared_changelog
+        if: steps.prepared.outputs.changelog-artifact != ''
+        shell: bash
+        env:
+          CHANGELOG_FILE: ${{ runner.temp }}/release-prepared/changelog/CHANGELOG.md
+          CHANGELOG_SHA256: ${{ steps.prepared.outputs.changelog-sha256 }}
+        run: |
+          set -euo pipefail
+          # Any job of the run can replace an artifact; the checksum came with the Build workflow's outputs.
+          if [[ "$(sha256sum < "${CHANGELOG_FILE}" | cut -d ' ' -f 1)" != "${CHANGELOG_SHA256}" ]]; then
+            echo '::error::The prepared changelog is not the one the Build workflow generated' >&2
+            exit 1
+          fi
+          {
+            delimiter="prepared_changelog_${RANDOM}_${RANDOM}"
+            echo "content<<${delimiter}"
+            cat "${CHANGELOG_FILE}"
+            echo "${delimiter}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Download the prepared release bundle
+        if: inputs.push-git && steps.prepared.outputs.bundle-artifact != ''
+        # A re-run after the artifact expired can still finish a release that is already pushed; the next step fails when the bundle is needed and missing.
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.prepared.outputs.bundle-artifact }}
+          path: ${{ runner.temp }}/release-prepared/bundle
+
+      - name: publish prepared release
+        if: inputs.push-git && inputs.publish-prepared-release
+        uses: $/release/git-publish
+        with:
+          tag: ${{ steps.prepared.outputs.tag }}
+          commit-sha: ${{ steps.prepared.outputs.commit-sha }}
+          source-commit-sha: ${{ steps.prepared.outputs.source-commit-sha }}
+          expected-source-commit-sha: ${{ steps.determine_sha.outputs.sha }}
+          bundle-path: ${{ runner.temp }}/release-prepared/bundle/release.bundle
+          target-branch: ${{ github.ref_type == 'tag' && github.event.repository.default_branch || github.ref_name }}
+          allowed-files: ${{ format('{0} {1}', inputs.git-add-files, steps.prepared.outputs.changelog-artifact != '' && inputs.changelog-output || '') }}
+          token: ${{ secrets.checkout-token || secrets.GITHUB_TOKEN }}
+
+      # The remaining steps publish what the Git tag names, so they run only when the tag is on the remote
+      # at this release's commit. They read that from the remote instead of the push result, and they run
+      # after failures and cancellations too, so a re-run or a cancelled run finishes a release that was pushed.
+      - name: check published release
+        id: published
+        if: always() && inputs.publish-prepared-release
+        uses: $/release/git-state
+        with:
+          tag: ${{ steps.prepared.outputs.tag }}
+          commit-sha: ${{ steps.prepared.outputs.commit-sha }}
+          version: ${{ steps.prepared.outputs.version }}
+          token: ${{ github.token }}
+
+      # After the push, so that an artifact cannot change the checkout the release is pushed from.
+      - name: Download artifact for the prepared release
+        if: always() && steps.published.outputs.published == 'true' && inputs.download-artifact
+        uses: atos-actions/download-artifact@v2
+        with:
+          name: ${{ inputs.download-artifact-name }}
+          path: ${{ inputs.download-artifact-path }}
+          pattern: ${{ inputs.download-artifact-pattern }}
+          merge-multiple: ${{ inputs.download-artifact-merge-multiple }}
+
+      - name: promote prepared release images
+        if: always() && steps.published.outputs.published == 'true' && inputs.image-digests != ''
+        uses: $/buildx-bake/promote
+        with:
+          version: ${{ steps.prepared.outputs.version }}
+          image-digests: ${{ inputs.image-digests }}
+          registry: ${{ inputs.registry }}
+          registry-username: ${{ inputs.registry-username }}
+          registry-password: ${{ secrets.registry-password || secrets.GITHUB_TOKEN }}
+          # A release that is finished late must not take these tags back from a newer one.
+          tag-latest: ${{ steps.published.outputs.tag-latest }}
+          tag-major: ${{ steps.published.outputs.tag-major }}
+          tag-minor: ${{ steps.published.outputs.tag-minor }}
+          additional-tags: ${{ steps.published.outputs.tag-latest == 'true' && inputs.image-additional-tags || '' }}
+
+      - name: update github release of the prepared release
+        if: always() && steps.published.outputs.published == 'true' && inputs.update-release-enabled
+        uses: $/release/update
+        with:
+          token: ${{ inputs.update-release-token }}
+          tag: ${{ inputs.update-release-tag || steps.prepared.outputs.tag }}
+          file: ${{ inputs.update-release-file || '/dev/null' }}
+          body: ${{ steps.prepared_changelog.outputs.content }}
+          overwrite: ${{ inputs.update-release-overwrite }}
+          draft: ${{ inputs.update-release-draft }}
+          prerelease: ${{ inputs.update-release-prerelease }}
+          make-latest: ${{ inputs.update-release-make-latest && steps.published.outputs.tag-latest == 'true' }}
           promote: ${{ inputs.update-release-promote }}

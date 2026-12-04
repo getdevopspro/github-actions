@@ -1,5 +1,7 @@
 """Check the Release workflow and the release helpers it calls."""
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -62,7 +64,8 @@ class CommitShaTests(unittest.TestCase):
         workflow = RELEASE.read_text()
         outputs = workflow.split("\n    outputs:\n", 1)[1].split("\n    inputs:\n", 1)[0]
         self.assertRegex(outputs, r"      commit-sha:\n        description: .*\n        value: \$\{\{ jobs\.release\.outputs\.commit-sha \}\}\n")
-        self.assertIn("      commit-sha: ${{ steps.determine_sha.outputs.sha }}\n", workflow)
+        # A prepared release reports the commit its tag points to; otherwise the checked-out commit.
+        self.assertIn("      commit-sha: ${{ steps.prepared.outputs.commit-sha || steps.determine_sha.outputs.sha }}\n", workflow)
 
     def test_commit_sha_is_taken_before_the_release_commits(self):
         workflow = RELEASE.read_text()
@@ -765,6 +768,285 @@ class GitStateTests(ReleaseRepositoryTestCase):
             with self.subTest(tag=tag, version=version):
                 outputs = self.state(tag, head, RELEASE_VERSION=version)
                 self.assertEqual((outputs["published"], outputs["tag-latest"], outputs["tag-major"], outputs["tag-minor"]), ("true", "true", "true", "true"))
+
+
+SOURCE_SHA = "0123456789abcdef0123456789abcdef01234567"
+RELEASE_SHA = "89abcdef0123456789abcdef0123456789abcdef"
+
+
+def prepared_release(**fields):
+    release = {
+        "version": "2026.12.3",
+        "tag": "v2026.12.3",
+        "commit-sha": RELEASE_SHA,
+        "source-commit-sha": SOURCE_SHA,
+        "bundle-artifact": "source-code-release-bundle",
+        "changelog-artifact": "source-code-release-changelog",
+        "changelog-sha256": "0" * 64,
+    }
+    if fields.get("changelog-artifact") == "":
+        release["changelog-sha256"] = ""
+    return json.dumps(release | fields)
+
+
+class PreparedReleaseTests(unittest.TestCase):
+    def read(self, prepared, publish="true", update_release="false", changelog="false", make_target="", push_git="true"):
+        block = step(RELEASE, "Read the prepared release", 6)
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "output"
+            output.touch()
+            env = git_env(
+                GITHUB_OUTPUT=str(output), PUBLISH_PREPARED_RELEASE=publish, PREPARED_RELEASE=prepared,
+                UPDATE_RELEASE_ENABLED=update_release, CHANGELOG_ENABLED=changelog, MAKE_TARGET=make_target,
+                PUSH_GIT=push_git,
+            )
+            result = run(["bash", "-c", script(block)], temp, env, check=False)
+            return result, dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    def test_fields_of_a_prepared_release_become_step_outputs(self):
+        for fields in (
+            {},
+            {"version": "1.4.0", "tag": "v1.4.0"},
+            {"version": "0.1.0", "tag": "0.1.0"},
+            {"version": "1.2.3", "tag": "release-1.2.3", "changelog-artifact": ""},
+            # A release without a commit tags the source commit and has no bundle.
+            {"commit-sha": SOURCE_SHA, "bundle-artifact": ""},
+        ):
+            with self.subTest(fields=fields):
+                result, outputs = self.read(prepared_release(**fields))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(outputs, json.loads(prepared_release(**fields)))
+
+    def test_switch_and_prepared_release_must_come_together(self):
+        result, outputs = self.read(prepared_release(), publish="false")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("prepared-release is set but publish-prepared-release is false", result.stderr)
+        self.assertEqual(outputs, {})
+        result, outputs = self.read("")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("publish-prepared-release is true but prepared-release is empty", result.stderr)
+        self.assertEqual(outputs, {})
+
+    def test_malformed_prepared_releases_fail(self):
+        cases = (
+            ("not json", "is not the JSON"),
+            ("[]", "is not the JSON"),
+            ('"v2026.12.3"', "is not the JSON"),
+            (json.dumps({"version": "2026.12.3"}), "is not the JSON"),
+            (prepared_release(version=20261203), "is not the JSON"),
+            (prepared_release(version="2026.12.3\nx", tag="v2026.12.3\nx"), "invalid version or tag"),
+            (prepared_release(**{"commit-sha": RELEASE_SHA + "\n" + RELEASE_SHA}), "invalid commit SHA"),
+            (prepared_release(**{"bundle-artifact": "bundle\nother"}), "invalid artifact name"),
+            (prepared_release(version="2026.12.3 $(touch injected)", tag="v2026.12.3 $(touch injected)"), "invalid version or tag"),
+            (prepared_release(version=""), "invalid version or tag"),
+            (prepared_release(tag="v2026.12.4"), "invalid version or tag"),
+            (prepared_release(version="1..2", tag="v1..2"), "invalid version or tag"),
+            (prepared_release(**{"commit-sha": RELEASE_SHA[:7]}), "invalid commit SHA"),
+            (prepared_release(**{"source-commit-sha": "main"}), "invalid commit SHA"),
+            (prepared_release(**{"bundle-artifact": "../other"}), "invalid artifact name"),
+            (prepared_release(**{"changelog-artifact": "a b"}), "invalid artifact name"),
+            (prepared_release(**{"bundle-artifact": ""}), "names a release commit but no bundle artifact"),
+            (prepared_release(**{"changelog-sha256": ""}), "invalid changelog checksum"),
+            (prepared_release(**{"changelog-sha256": "0" * 63}), "invalid changelog checksum"),
+            (prepared_release(**{"changelog-sha256": "Z" * 64}), "invalid changelog checksum"),
+            (prepared_release(**{"changelog-artifact": "", "changelog-sha256": "0" * 64}), "invalid changelog checksum"),
+            # A release prepared by a version of the Build workflow without the field.
+            (json.dumps({key: value for key, value in json.loads(prepared_release()).items() if key != "changelog-sha256"}), "is not the JSON"),
+        )
+        for prepared, message in cases:
+            with self.subTest(prepared=prepared):
+                result, outputs = self.read(prepared)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(outputs, {})
+
+    def test_github_release_needs_the_prepared_changelog(self):
+        result, _ = self.read(prepared_release(**{"changelog-artifact": ""}), update_release="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("update-release-enabled requires changelog-enabled to be true in the Build workflow", result.stderr)
+        result, _ = self.read(prepared_release(), update_release="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_inputs_that_a_prepared_release_cannot_honor_fail(self):
+        result, outputs = self.read(prepared_release(**{"changelog-artifact": ""}), changelog="true")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("changelog-enabled is set, but the prepared release has no changelog", result.stderr)
+        self.assertEqual(outputs, {})
+        result, outputs = self.read(prepared_release(), make_target="release-version")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("make-target-pre-push does not run for a prepared release", result.stderr)
+        self.assertEqual(outputs, {})
+        result, outputs = self.read(prepared_release(), push_git="false")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("push-git: false cannot publish a prepared release", result.stderr)
+        self.assertEqual(outputs, {})
+        result, _ = self.read(prepared_release(), changelog="true", update_release="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def read_changelog(self, text, checksum):
+        block = step(RELEASE, "Read the prepared changelog", 6)
+        self.assertIn("          CHANGELOG_SHA256: ${{ steps.prepared.outputs.changelog-sha256 }}\n", block)
+        with tempfile.TemporaryDirectory() as temp:
+            changelog = Path(temp) / "CHANGELOG.md"
+            changelog.write_text(text)
+            output = Path(temp) / "output"
+            output.touch()
+            env = git_env(GITHUB_OUTPUT=str(output), CHANGELOG_FILE=str(changelog), CHANGELOG_SHA256=checksum)
+            return run(["bash", "-c", script(block)], temp, env, check=False), output.read_text()
+
+    def test_prepared_changelog_becomes_the_release_notes(self):
+        notes = "## 2026.12.3\n\n- fix: one\n- feat: two\n"
+        result, output = self.read_changelog(notes, hashlib.sha256(notes.encode()).hexdigest())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, *body, last = output.splitlines()
+        self.assertEqual(first, f"content<<{last}")
+        self.assertEqual("\n".join(body) + "\n", notes)
+
+    def test_changelog_that_another_job_replaced_is_refused(self):
+        notes = "## 2026.12.3\n\n- fix: one\n"
+        result, output = self.read_changelog(notes + "- feat: added by another job\n", hashlib.sha256(notes.encode()).hexdigest())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("The prepared changelog is not the one the Build workflow generated", result.stderr)
+        self.assertEqual(output, "")
+
+
+class ReleaseFlowTests(unittest.TestCase):
+    def test_release_made_by_this_workflow_keeps_its_steps_and_order(self):
+        workflow = RELEASE.read_text()
+        order = [
+            workflow.index(f"      - name: {name}\n") for name in (
+                "checkout repository", "Download artifact", "Determine commit SHA", "Select version outputs",
+                "set version in file", "promote container images", "run make target before push", "release changelog",
+                "push git version", "update github release",
+            )
+        ]
+        self.assertEqual(order, sorted(order))
+        for line in (
+            "        if: inputs.version-strategy == 'semver' && !inputs.publish-prepared-release\n",
+            "        if: inputs.version-strategy == 'calver' && !inputs.publish-prepared-release\n",
+        ):
+            self.assertIn(line, workflow)
+        for name, condition in (
+            ("Download artifact", "inputs.download-artifact && !inputs.publish-prepared-release"),
+            ("set version in file", "${{ !inputs.publish-prepared-release }}"),
+            ("promote container images", "inputs.image-digests != '' && !inputs.publish-prepared-release"),
+            ("run make target before push", "inputs.make-target-pre-push != '' && !inputs.publish-prepared-release"),
+            ("release changelog", "inputs.changelog-enabled && !inputs.publish-prepared-release"),
+            ("push git version", "inputs.push-git && !inputs.publish-prepared-release"),
+            ("update github release", "inputs.update-release-enabled && inputs.push-git && !inputs.publish-prepared-release"),
+        ):
+            with self.subTest(step=name):
+                self.assertIn(f"        if: {condition}\n", step(RELEASE, name, 6))
+        self.assertIn(
+            "          VERSION: ${{ steps.prepared.outputs.version || steps.release_version_semver.outputs.version"
+            " || steps.release_version_calver.outputs.version }}\n",
+            step(RELEASE, "Select version outputs", 6),
+        )
+
+    def test_prepared_release_checkout_keeps_no_credentials(self):
+        checkout = step(RELEASE, "checkout repository", 6)
+        for line in (
+            "          fetch-depth: ${{ inputs.publish-prepared-release && 1 || inputs.fetch-depth }}\n",
+            "          fetch-tags: ${{ !inputs.publish-prepared-release && inputs.fetch-tags }}\n",
+            "          submodules: ${{ !inputs.publish-prepared-release && inputs.submodules }}\n",
+            "          persist-credentials: ${{ !inputs.publish-prepared-release }}\n",
+            "          token: ${{ !inputs.publish-prepared-release && secrets.checkout-token || secrets.GITHUB_TOKEN }}\n",
+        ):
+            self.assertIn(line, checkout)
+        workflow = RELEASE.read_text()
+        # The token that may push to the release branch reaches the checkout of the other path and the publish step only.
+        self.assertEqual(workflow.count("secrets.checkout-token"), 2)
+        self.assertIn(
+            "          token: ${{ secrets.checkout-token || secrets.GITHUB_TOKEN }}\n",
+            step(RELEASE, "publish prepared release", 6),
+        )
+        self.assertIn("          token: ${{ github.token }}\n", step(RELEASE, "check published release", 6))
+
+    def test_prepared_release_is_pushed_as_the_build_reported_it(self):
+        block = step(RELEASE, "publish prepared release", 6)
+        for line in (
+            "        if: inputs.push-git && inputs.publish-prepared-release\n",
+            "        uses: $/release/git-publish\n",
+            "          tag: ${{ steps.prepared.outputs.tag }}\n",
+            "          commit-sha: ${{ steps.prepared.outputs.commit-sha }}\n",
+            "          source-commit-sha: ${{ steps.prepared.outputs.source-commit-sha }}\n",
+            "          expected-source-commit-sha: ${{ steps.determine_sha.outputs.sha }}\n",
+            "          bundle-path: ${{ runner.temp }}/release-prepared/bundle/release.bundle\n",
+            "          target-branch: ${{ github.ref_type == 'tag' && github.event.repository.default_branch || github.ref_name }}\n",
+            "          allowed-files: ${{ format('{0} {1}', inputs.git-add-files, steps.prepared.outputs.changelog-artifact != ''"
+            " && inputs.changelog-output || '') }}\n",
+        ):
+            self.assertIn(line, block)
+        download = step(RELEASE, "Download the prepared release bundle", 6)
+        self.assertIn("        continue-on-error: true\n", download)
+        self.assertIn("          path: ${{ runner.temp }}/release-prepared/bundle\n", download)
+
+    def test_prepared_release_publishes_nothing_before_the_tag_is_on_the_remote(self):
+        workflow = RELEASE.read_text()
+        order = [
+            workflow.index(f"      - name: {name}\n") for name in (
+                "publish prepared release", "check published release", "Download artifact for the prepared release",
+                "promote prepared release images", "update github release of the prepared release",
+            )
+        ]
+        self.assertEqual(order, sorted(order))
+        state = step(RELEASE, "check published release", 6)
+        for line in (
+            "        id: published\n",
+            "        if: always() && inputs.publish-prepared-release\n",
+            "        uses: $/release/git-state\n",
+            "          tag: ${{ steps.prepared.outputs.tag }}\n",
+            "          commit-sha: ${{ steps.prepared.outputs.commit-sha }}\n",
+            "          version: ${{ steps.prepared.outputs.version }}\n",
+        ):
+            self.assertIn(line, state)
+        for name, condition in (
+            ("Download artifact for the prepared release", "inputs.download-artifact"),
+            ("promote prepared release images", "inputs.image-digests != ''"),
+            ("update github release of the prepared release", "inputs.update-release-enabled"),
+        ):
+            with self.subTest(step=name):
+                self.assertIn(
+                    f"        if: always() && steps.published.outputs.published == 'true' && {condition}\n",
+                    step(RELEASE, name, 6),
+                )
+
+    def test_started_promotion_and_release_update_finish_when_the_run_is_cancelled(self):
+        for action in ("buildx-bake/promote/action.yml", "release/update/action.yml"):
+            with self.subTest(action=action):
+                steps = (ROOT / action).read_text().split("\n  steps:\n", 1)[1]
+                names = re.findall(r"\n    - name: (.*)\n", "\n" + steps)
+                self.assertTrue(names)
+                for name in names:
+                    self.assertIn("      if: ${{ !failure() }}\n", step(ROOT / action, name, 4), name)
+
+    def test_late_release_does_not_take_the_moving_tags_back(self):
+        promote = step(RELEASE, "promote prepared release images", 6)
+        for line in (
+            "          version: ${{ steps.prepared.outputs.version }}\n",
+            "          tag-latest: ${{ steps.published.outputs.tag-latest }}\n",
+            "          tag-major: ${{ steps.published.outputs.tag-major }}\n",
+            "          tag-minor: ${{ steps.published.outputs.tag-minor }}\n",
+            "          additional-tags: ${{ steps.published.outputs.tag-latest == 'true' && inputs.image-additional-tags || '' }}\n",
+        ):
+            self.assertIn(line, promote)
+        self.assertIn(
+            "          make-latest: ${{ inputs.update-release-make-latest && steps.published.outputs.tag-latest == 'true' }}\n",
+            step(RELEASE, "update github release of the prepared release", 6),
+        )
+        workflow = RELEASE.read_text()
+        for output in ("tag-latest", "tag-major", "tag-minor"):
+            self.assertIn(f"      {output}: ${{{{ steps.published.outputs.{output} }}}}\n", workflow)
+            self.assertIn(f"        value: ${{{{ jobs.release.outputs.{output} }}}}\n", workflow)
+
+    def test_release_notes_and_tag_follow_the_prepared_release(self):
+        update = step(RELEASE, "update github release of the prepared release", 6)
+        self.assertIn("          tag: ${{ inputs.update-release-tag || steps.prepared.outputs.tag }}\n", update)
+        self.assertIn("          body: ${{ steps.prepared_changelog.outputs.content }}\n", update)
+        self.assertIn(
+            "      changelog: ${{ steps.prepared_changelog.outputs.content || steps.release_changelog.outputs.content }}\n",
+            RELEASE.read_text(),
+        )
 
 
 if __name__ == "__main__":
