@@ -1,0 +1,49 @@
+name: Release Git Publish
+description: 'Push a release commit and tag that another job prepared, after checking them'
+inputs:
+  tag:
+    description: 'The release tag to push'
+    required: true
+  commit-sha:
+    description: 'The commit the tag must point to, as the preparing job reported it'
+    required: true
+  source-commit-sha:
+    description: 'The commit the release was prepared from; equals commit-sha when no release commit was created'
+    required: true
+  expected-source-commit-sha:
+    description: 'The commit checked out in this job; the release is refused when it was prepared from another one'
+    required: true
+  bundle-path:
+    description: 'Path of the Git bundle that holds the release commit; not read when no release commit was created'
+    required: false
+    default: ''
+  target-branch:
+    description: 'The branch that receives the release commit; it must still be at source-commit-sha'
+    required: true
+  allowed-files:
+    description: 'The files the release commit may change, separated by whitespace; Git path patterns and directories are accepted. A commit that changes any other file is not pushed'
+    required: false
+    default: ''
+  token:
+    description: 'Token used to read and push to the remote for this step only; leave empty when the checkout kept its credentials'
+    required: false
+    default: ''
+runs:
+  using: "composite"
+  steps:
+    - name: Publish prepared release
+      # Runs unless an earlier step of this action failed. A cancellation that arrives during the push
+      # therefore does not interrupt it, and the release is either pushed or not started.
+      if: ${{ !failure() }}
+      shell: bash
+      env:
+        RELEASE_ACTION_PATH: ${{ github.action_path }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_COMMIT_SHA: ${{ inputs.commit-sha }}
+        RELEASE_SOURCE_SHA: ${{ inputs.source-commit-sha }}
+        RELEASE_EXPECTED_SOURCE_SHA: ${{ inputs.expected-source-commit-sha }}
+        RELEASE_BUNDLE_PATH: ${{ inputs.bundle-path }}
+        RELEASE_TARGET_BRANCH: ${{ inputs.target-branch }}
+        RELEASE_ALLOWED_FILES: ${{ inputs.allowed-files }}
+        RELEASE_TOKEN: ${{ inputs.token }}
+      run: bash "${RELEASE_ACTION_PATH}/publish.sh"

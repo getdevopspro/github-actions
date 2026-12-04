@@ -1,5 +1,5 @@
 name: Release Git Push
-description: 'Push changes to the repository on a release'
+description: 'Commit release changes, tag them, and push both to the repository'
 inputs:
   version:
     description: 'The version to push'
@@ -17,43 +17,46 @@ inputs:
     required: false
     default: '41898282+github-actions[bot]@users.noreply.github.com'
   git-add-files:
-    description: 'The files to add to git'
+    description: 'The files to add to git, separated by whitespace'
     required: false
+  push:
+    description: 'Push the release commit and tag; false creates them in the local repository only'
+    required: false
+    default: 'true'
+  bundle-path:
+    description: 'When a release commit is created, write a Git bundle holding it and its tag to this path'
+    required: false
+    default: ''
+outputs:
+  tag:
+    description: 'The release tag: version-tag-prefix followed by version'
+    value: ${{ steps.git_push.outputs.tag }}
+  commit-sha:
+    description: 'The commit the release tag points to'
+    value: ${{ steps.git_push.outputs.commit-sha }}
+  source-commit-sha:
+    description: 'The commit that was checked out when the action started; equals commit-sha when the action tagged it without a release commit'
+    value: ${{ steps.git_push.outputs.source-commit-sha }}
+  committed:
+    description: 'true when a release commit was created'
+    value: ${{ steps.git_push.outputs.committed }}
+  tag-created:
+    description: 'true when the release tag was created; false when it already existed'
+    value: ${{ steps.git_push.outputs.tag-created }}
 runs:
   using: "composite"
   steps:
     - name: Push git version
+      id: git_push
       shell: bash
       env:
-        TAG: ${{ inputs.version-tag-prefix }}${{ inputs.version }}
+        RELEASE_ACTION_PATH: ${{ github.action_path }}
+        RELEASE_VERSION: ${{ inputs.version }}
+        RELEASE_TAG_PREFIX: ${{ inputs.version-tag-prefix }}
+        RELEASE_USER_NAME: ${{ inputs.git-user-name }}
+        RELEASE_USER_EMAIL: ${{ inputs.git-user-email }}
+        RELEASE_ADD_FILES: ${{ inputs.git-add-files }}
+        RELEASE_PUSH: ${{ inputs.push }}
+        RELEASE_BUNDLE_PATH: ${{ inputs.bundle-path }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      run: |
-        set -euo pipefail
-        push_target="HEAD"
-
-        if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
-          push_target="HEAD:refs/heads/${DEFAULT_BRANCH}"
-        fi
-
-        git config user.name "${{ inputs.git-user-name }}"
-        git config user.email "${{ inputs.git-user-email }}"
-        git add ${{ inputs.git-add-files }}
-
-        # Check if there are changes to commit
-        if [ -z "$(git status --porcelain)" ]; then
-          echo "No changes to commit"
-
-          # Check if the target release tag already exists
-          if [ -z "$(git tag -l "${TAG}")" ]; then
-            echo "Creating and pushing tag ${TAG}"
-            git tag "${TAG}"
-            git push --atomic origin "${TAG}"
-          else
-            echo "Tag ${TAG} already exists"
-          fi
-        else
-          echo "Committing changes and pushing"
-          git commit -m "chore: bump version to ${TAG}" -m "[skip ci]"
-          git tag "${TAG}"
-          git push --atomic origin "${push_target}" "${TAG}"
-        fi
+      run: bash "${RELEASE_ACTION_PATH}/push.sh"

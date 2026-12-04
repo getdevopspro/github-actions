@@ -40,6 +40,8 @@ See [.github/workflows/README.md](.github/workflows/README.md) for the reusable 
 - [PR Job Rerun](pr/job-rerun/README.md) - reruns jobs for the latest completed PR workflow run.
 - [Release Changelog](release/changelog/README.md) - generates and stages a git-cliff changelog.
 - [Release Git Push](release/git-push/README.md) - commits release changes, tags, and pushes.
+- [Release Git Publish](release/git-publish/README.md) - checks and pushes a release commit and tag that another job prepared.
+- [Release Git State](release/git-state/README.md) - reports whether a release tag is on the remote and which moving image tags the release may take.
 - [Release Update](release/update/README.md) - creates or updates a GitHub release.
 - [Release Version (SemVer)](release/version/semver/README.md) - resolves previous and next semantic versions.
 - [Release Version (CalVer)](release/version/calver/README.md) - calculates UTC calendar versions from Git release tags.
