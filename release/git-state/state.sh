@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-set -uo pipefail
+set -euo pipefail
 
 # Report whether the release tag is on the remote at the expected commit, and
 # which moving image tags this release may take. The steps after the push read
 # this instead of the push result, so a re-run or a cancelled run finishes a
 # release that was pushed and never promotes one that was not. This script runs
 # after failures too, so it reports "not published" for a release that was not
-# created. It fails only when the remote cannot be read: a release that may be
-# on the remote must not end in a successful job that skipped its promotion.
+# created. It fails when the remote cannot be read or its outputs cannot be
+# written: a release that may be on the remote must not end in a successful job
+# that skipped its promotion.
 
 # Nothing in the checkout may run here: no hook, whatever an earlier step left in .git/hooks.
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null
