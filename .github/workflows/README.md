@@ -83,6 +83,8 @@ The commit and tag stay in the job's checkout; this workflow pushes nothing. The
 
 The release commit is the commit that is built. `commit-sha`, `BUILD_COMMIT_SHA`, the `org.opencontainers.image.revision` label, the Sentry release name, a full-SHA image tag and a `sha-` image tag name it. `source-commit-sha` is the checked-out commit, which the `type=sha` image tags still name. In pre and post commands, reference images by `$BUILD_COMMIT_SHA`, not by `github.sha`.
 
+The images get the `org.opencontainers.image.version` label with the release version, after the caller's `meta-labels`.
+
 The job fails:
 
 - for `pull_request`, `pull_request_target` and `merge_group` events, so set the input only for the events that release;
@@ -91,7 +93,7 @@ The job fails:
 
 Before it calculates the version, the job removes local tags that are not on the remote. A runner that keeps its workspace still has the tag of a release that was prepared and never pushed, and the next version must not count it.
 
-A release that is prepared and then not published, for example because its branch moved, leaves images whose SHA tags, revision label and Sentry release name refer to a commit that is not on the remote. Those images get no version tag.
+A release that is prepared and then not published, for example because its branch moved, leaves images whose SHA tags, labels and Sentry release name refer to a commit and version that are not on the remote. Those images get no version tag.
 
 ```yaml
 jobs:

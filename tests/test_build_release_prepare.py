@@ -229,9 +229,15 @@ class ReleasePreparationStepsTests(RepositoryTestCase):
             "format('org.opencontainers.image.revision={0}', steps.determine_sha.outputs.sha) || '' }}\n",
             metadata,
         )
+        self.assertIn(
+            "            ${{ inputs.release-prepare && "
+            "format('org.opencontainers.image.version={0}', steps.release_version.outputs.version) || '' }}\n",
+            metadata,
+        )
         labels = metadata.split("          meta-labels: |\n", 1)[1].split("          meta-tags: |\n", 1)[0]
-        # A later label replaces an earlier one, so the release commit must come after the caller's labels.
+        # A later label replaces an earlier one, so the release commit and version must come after the caller's labels.
         self.assertLess(labels.index("${{ inputs.meta-labels }}"), labels.index("org.opencontainers.image.revision"))
+        self.assertLess(labels.index("${{ inputs.meta-labels }}"), labels.index("org.opencontainers.image.version"))
         tags = metadata.split("          meta-tags: |\n", 1)[1]
         self.assertIn("            type=raw,${{ steps.determine_sha.outputs.sha }}\n", tags)
         self.assertIn(
