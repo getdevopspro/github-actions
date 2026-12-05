@@ -12,6 +12,8 @@ When `previous-version` is `0.0.0` and that ref does not exist, the action treat
 
 Checkout must include the required history and tags. Configuration filters and additional git-cliff arguments still apply to both the changelog and the release notes.
 
+git-cliff also reads the repository's pull requests from the GitHub API with `token`, so that token needs `pull-requests: read`. Without it, the action fails with HTTP 403.
+
 The default `cliff.toml` sets `use_branch_tags = true`: only tags on the checked-out commit's history count as releases, so a tag made on another branch does not appear as the previous release in a heading's compare link.
 
 ```yaml

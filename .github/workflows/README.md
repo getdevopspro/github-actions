@@ -95,6 +95,8 @@ Before it calculates the version, the job removes local tags that are not on the
 
 A release that is prepared and then not published, for example because its branch moved, leaves images whose SHA tags, labels and Sentry release name refer to a commit and version that are not on the remote. Those images get no version tag and no branch tag.
 
+The prepare job runs with the caller's permissions. With `changelog-enabled: true`, the token it generates the changelog with, the caller's or `changelog-token`, needs `pull-requests: read`, because the [changelog action](../../release/changelog/README.md) reads the pull requests. A local wrapper workflow passes on only the permissions it keeps: leave `permissions` out of it, or list `pull-requests: read` in it too. A called workflow can keep or reduce its caller's permissions, but not add to them.
+
 ```yaml
 jobs:
   build:
@@ -331,7 +333,7 @@ It can instead publish a release that the Build workflow prepared; see [Publishi
 
 With changelog generation and prepend enabled, a missing changelog is initialized from the history reachable from `HEAD`. The workflow's `changelog` output and GitHub release body contain only the current release notes; historical sections are kept in the changelog file. The `commit-sha` output is the checked-out commit the release is made from. When the release has changes to commit (version files, the changelog or other `git-add-files`), the tag points to the version-bump commit made on top of it. Only staged files are committed: untracked files are ignored, and the job fails when tracked files changed but none is staged. See the [changelog action](../../release/changelog/README.md) for initial-release and range behavior.
 
-`version-strategy` accepts `semver` (default) or `calver`. Both strategies feed the same version-file, changelog, tag, and release steps. CalVer defaults to UTC `YYYY.M.PATCH`; `version-semver-previous` and `version-semver-next` are SemVer-only inputs. Keep `fetch-depth: 0` and `fetch-tags: true` for a complete tag history, or provide all tags when disabling checkout. Calculation reads repository contents; this workflow retains its existing `contents: write` and `packages: write` permissions for release and image publication.
+`version-strategy` accepts `semver` (default) or `calver`. Both strategies feed the same version-file, changelog, tag, and release steps. CalVer defaults to UTC `YYYY.M.PATCH`; `version-semver-previous` and `version-semver-next` are SemVer-only inputs. Keep `fetch-depth: 0` and `fetch-tags: true` for a complete tag history, or provide all tags when disabling checkout. Calculation reads repository contents; this workflow retains its existing `contents: write` and `packages: write` permissions for release and image publication. With `changelog-enabled: true`, the changelog token, the caller's or `changelog-token`, also needs `pull-requests: read`; see the [changelog action](../../release/changelog/README.md).
 
 ```yaml
 jobs:

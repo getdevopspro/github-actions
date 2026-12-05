@@ -90,7 +90,9 @@ To move a caller:
    `version-tag-prefix` and the version files), `git-add-files`,
    `git-user-name`, `git-user-email` and the `changelog-*` options. When the
    Release call set `version-output-format`, set that value as
-   `release-version-output-format`.
+   `release-version-output-format`. When the Build call generates the
+   changelog, give its job `pull-requests: read`; see
+   [Prepared releases](.github/workflows/README.md#prepared-releases).
 2. In the Release call, set `prepared-release-publish: true` and
    `prepared-release: ${{ needs.build.outputs.prepared-release }}`. Keep
    `git-add-files` and `changelog-output` with the values the Build call has:
@@ -104,7 +106,9 @@ To move a caller:
    false by default, that only the release workflow sets to true. Pass that
    input as `release-prepare`, and forward the `prepared-release` output. A
    release started by hand with `workflow_dispatch` then prepares its release
-   too.
+   too. Leave `permissions` out of the wrapper, or list every scope that its
+   callers grant the Build workflow, such as `pull-requests: read`: the
+   wrapper can only remove scopes.
 4. Jobs that run after the Release call and tag or deploy its images, such as
    a copy to another registry, should pass the Release workflow's
    `tag-latest`, `tag-major` and `tag-minor` outputs to
