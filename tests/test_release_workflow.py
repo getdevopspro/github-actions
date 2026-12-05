@@ -838,7 +838,7 @@ class PreparedReleaseTests(unittest.TestCase):
             output = Path(temp) / "output"
             output.touch()
             env = git_env(
-                GITHUB_OUTPUT=str(output), PUBLISH_PREPARED_RELEASE=publish, PREPARED_RELEASE=prepared,
+                GITHUB_OUTPUT=str(output), PREPARED_RELEASE_PUBLISH=publish, PREPARED_RELEASE=prepared,
                 UPDATE_RELEASE_ENABLED=update_release, CHANGELOG_ENABLED=changelog, MAKE_TARGET=make_target,
                 PUSH_GIT=push_git,
             )
@@ -862,11 +862,11 @@ class PreparedReleaseTests(unittest.TestCase):
     def test_switch_and_prepared_release_must_come_together(self):
         result, outputs = self.read(prepared_release(), publish="false")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("prepared-release is set but publish-prepared-release is false", result.stderr)
+        self.assertIn("prepared-release is set but prepared-release-publish is false", result.stderr)
         self.assertEqual(outputs, {})
         result, outputs = self.read("")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("publish-prepared-release is true but prepared-release is empty", result.stderr)
+        self.assertIn("prepared-release-publish is true but prepared-release is empty", result.stderr)
         self.assertEqual(outputs, {})
 
     def test_malformed_prepared_releases_fail(self):
@@ -964,17 +964,17 @@ class ReleaseFlowTests(unittest.TestCase):
         ]
         self.assertEqual(order, sorted(order))
         for line in (
-            "        if: inputs.version-strategy == 'semver' && !inputs.publish-prepared-release\n",
-            "        if: inputs.version-strategy == 'calver' && !inputs.publish-prepared-release\n",
+            "        if: inputs.version-strategy == 'semver' && !inputs.prepared-release-publish\n",
+            "        if: inputs.version-strategy == 'calver' && !inputs.prepared-release-publish\n",
         ):
             self.assertIn(line, workflow)
         for name, condition in (
-            ("Download artifact", "inputs.download-artifact && !inputs.publish-prepared-release"),
-            ("set version in file", "${{ !inputs.publish-prepared-release }}"),
-            ("run make target before push", "inputs.make-target-pre-push != '' && !inputs.publish-prepared-release"),
-            ("release changelog", "inputs.changelog-enabled && !inputs.publish-prepared-release"),
-            ("push git version", "inputs.push-git && !inputs.publish-prepared-release"),
-            ("update github release", "inputs.update-release-enabled && inputs.push-git && !inputs.publish-prepared-release"),
+            ("Download artifact", "inputs.download-artifact && !inputs.prepared-release-publish"),
+            ("set version in file", "${{ !inputs.prepared-release-publish }}"),
+            ("run make target before push", "inputs.make-target-pre-push != '' && !inputs.prepared-release-publish"),
+            ("release changelog", "inputs.changelog-enabled && !inputs.prepared-release-publish"),
+            ("push git version", "inputs.push-git && !inputs.prepared-release-publish"),
+            ("update github release", "inputs.update-release-enabled && inputs.push-git && !inputs.prepared-release-publish"),
         ):
             with self.subTest(step=name):
                 self.assertIn(f"        if: {condition}\n", step(RELEASE, name, 6))
@@ -991,12 +991,12 @@ class ReleaseFlowTests(unittest.TestCase):
         steps = workflow.split("\n    steps:\n", 1)[1]
         self.assertEqual(re.search(r"^      - (.*)$", steps, re.M).group(1), f"name: {name}")
         block = step(RELEASE, name, 6)
-        self.assertIn("        if: inputs.image-digests != '' && !inputs.publish-prepared-release\n", block)
+        self.assertIn("        if: inputs.image-digests != '' && !inputs.prepared-release-publish\n", block)
         self.assertNotIn("continue-on-error", block)
         with tempfile.TemporaryDirectory() as temp:
             result = run(["bash", "-c", script(block)], temp, check=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("::error::image-digests needs publish-prepared-release: true.", result.stderr)
+        self.assertIn("::error::image-digests needs prepared-release-publish: true.", result.stderr)
         section = re.search(r'See "([^"]+)" in the root README\.md', result.stderr).group(1)
         self.assertIn(f"\n## {section}\n", (ROOT / "README.md").read_text())
         # The one promotion left waits until the prepared release is on the remote.
@@ -1006,11 +1006,11 @@ class ReleaseFlowTests(unittest.TestCase):
     def test_prepared_release_checkout_keeps_no_credentials(self):
         checkout = step(RELEASE, "checkout repository", 6)
         for line in (
-            "          fetch-depth: ${{ inputs.publish-prepared-release && 1 || inputs.fetch-depth }}\n",
-            "          fetch-tags: ${{ !inputs.publish-prepared-release && inputs.fetch-tags }}\n",
-            "          submodules: ${{ !inputs.publish-prepared-release && inputs.submodules }}\n",
-            "          persist-credentials: ${{ !inputs.publish-prepared-release }}\n",
-            "          token: ${{ !inputs.publish-prepared-release && secrets.checkout-token || secrets.GITHUB_TOKEN }}\n",
+            "          fetch-depth: ${{ inputs.prepared-release-publish && 1 || inputs.fetch-depth }}\n",
+            "          fetch-tags: ${{ !inputs.prepared-release-publish && inputs.fetch-tags }}\n",
+            "          submodules: ${{ !inputs.prepared-release-publish && inputs.submodules }}\n",
+            "          persist-credentials: ${{ !inputs.prepared-release-publish }}\n",
+            "          token: ${{ !inputs.prepared-release-publish && secrets.checkout-token || secrets.GITHUB_TOKEN }}\n",
         ):
             self.assertIn(line, checkout)
         workflow = RELEASE.read_text()
@@ -1030,7 +1030,7 @@ class ReleaseFlowTests(unittest.TestCase):
     def test_prepared_release_is_pushed_as_the_build_reported_it(self):
         block = step(RELEASE, "publish prepared release", 6)
         for line in (
-            "        if: inputs.push-git && inputs.publish-prepared-release\n",
+            "        if: inputs.push-git && inputs.prepared-release-publish\n",
             "        uses: $/release/git-publish\n",
             "          tag: ${{ steps.prepared.outputs.tag }}\n",
             "          commit-sha: ${{ steps.prepared.outputs.commit-sha }}\n",
@@ -1058,7 +1058,7 @@ class ReleaseFlowTests(unittest.TestCase):
         state = step(RELEASE, "check published release", 6)
         for line in (
             "        id: published\n",
-            "        if: always() && inputs.publish-prepared-release\n",
+            "        if: always() && inputs.prepared-release-publish\n",
             "        uses: $/release/git-state\n",
             "          tag: ${{ steps.prepared.outputs.tag }}\n",
             "          commit-sha: ${{ steps.prepared.outputs.commit-sha }}\n",

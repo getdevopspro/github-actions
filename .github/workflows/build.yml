@@ -90,7 +90,7 @@ on:
         required: false
         type: string
       release-prepare:
-        description: 'Prepare the release in this workflow: calculate the release version, commit the release files and tag the commit in the local checkout, and build from that commit. The Release workflow publishes it with publish-prepared-release. Not allowed for pull request events'
+        description: 'Prepare the release in this workflow: calculate the release version, commit the release files and tag the commit in the local checkout, and build from that commit. The Release workflow publishes it with prepared-release-publish. Not allowed for pull request events'
         required: false
         default: false
         type: boolean
