@@ -91,7 +91,7 @@ To move a caller:
    `git-user-name`, `git-user-email` and the `changelog-*` options. When the
    Release call set `version-output-format`, set that value as
    `release-version-output-format`.
-2. In the Release call, set `publish-prepared-release: true` and
+2. In the Release call, set `prepared-release-publish: true` and
    `prepared-release: ${{ needs.build.outputs.prepared-release }}`. Keep
    `git-add-files` and `changelog-output` with the values the Build call has:
    together they list the only files the release commit may change. Also keep
@@ -111,6 +111,10 @@ To move a caller:
    [Buildx Bake Promote](buildx-bake/promote/README.md), or skip when
    `tag-latest` is `false`. A re-run can now finish an older release after a
    newer one, and those tags must not move back to it.
+
+The Release input that step 2 sets was first named `publish-prepared-release`.
+Rename it to `prepared-release-publish` when upgrading to a release containing
+that rename; the old input name is no longer accepted.
 
 See [Prepared releases](.github/workflows/README.md#prepared-releases) for an
 example and [Publishing a prepared release](.github/workflows/README.md#publishing-a-prepared-release)

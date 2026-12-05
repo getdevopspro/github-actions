@@ -368,7 +368,7 @@ class PreparedReleaseHandOffTests(RepositoryTestCase):
 
     def release(self, prepared_json, repo, update_release="false"):
         result, prepared = self.run_step(
-            RELEASE, "Read the prepared release", repo, PUBLISH_PREPARED_RELEASE="true", PREPARED_RELEASE=prepared_json,
+            RELEASE, "Read the prepared release", repo, PREPARED_RELEASE_PUBLISH="true", PREPARED_RELEASE=prepared_json,
             UPDATE_RELEASE_ENABLED=update_release, CHANGELOG_ENABLED=update_release, MAKE_TARGET="", PUSH_GIT="true",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
