@@ -6,7 +6,7 @@ Use this action from a PR-triggered workflow when a label, comment, or manual di
 
 ```yaml
 steps:
-  - uses: getdevopspro/github-actions/pr/job-rerun@v15.1.0
+  - uses: getdevopspro/github-actions/pr/job-rerun@v16.0.0
     with:
       workflow-id: .github/workflows/pull-request.yml
       job-name: Integration Tests

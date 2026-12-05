@@ -131,7 +131,7 @@ The former `release/version` composite action moved to `release/version/semver`.
 ```yaml
 jobs:
   build:
-    uses: getdevopspro/github-actions/.github/workflows/build.yml@v15.1.0
+    uses: getdevopspro/github-actions/.github/workflows/build.yml@v16.0.0
     secrets:
       registry-password: ${{ secrets.GITHUB_TOKEN }}
     with:
@@ -144,7 +144,7 @@ Composite actions can also be used directly:
 ```yaml
 steps:
   - uses: actions/checkout@v6
-  - uses: getdevopspro/github-actions/all-green@v15.1.0
+  - uses: getdevopspro/github-actions/all-green@v16.0.0
 ```
 
 ## Directory Map

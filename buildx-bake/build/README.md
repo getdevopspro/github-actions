@@ -13,7 +13,7 @@ steps:
   - uses: actions/checkout@v6
     with:
       lfs: true
-  - uses: getdevopspro/github-actions/buildx-bake/build@v15.1.0
+  - uses: getdevopspro/github-actions/buildx-bake/build@v16.0.0
     with:
       registry-password: ${{ secrets.GITHUB_TOKEN }}
       registry-image: ghcr.io/example/project

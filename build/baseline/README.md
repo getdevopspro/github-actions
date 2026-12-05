@@ -21,7 +21,7 @@ steps:
   - uses: actions/checkout@v6
     with:
       fetch-depth: 0
-  - uses: getdevopspro/github-actions/build/baseline@v15.1.0
+  - uses: getdevopspro/github-actions/build/baseline@v16.0.0
     id: baseline
     with:
       artifact-name: unit-test-results
@@ -35,7 +35,7 @@ steps:
     with:
       name: results
       path: build/results.json
-  - uses: getdevopspro/github-actions/build/report/publish@v15.1.0
+  - uses: getdevopspro/github-actions/build/report/publish@v16.0.0
     with:
       artifact-names: results
 ```

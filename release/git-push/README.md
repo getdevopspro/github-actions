@@ -6,7 +6,7 @@ Use this action near the end of a release workflow after version files or change
 
 ```yaml
 steps:
-  - uses: getdevopspro/github-actions/release/git-push@v15.1.0
+  - uses: getdevopspro/github-actions/release/git-push@v16.0.0
     with:
       version: 1.2.3
       git-add-files: CHANGELOG.md Makefile

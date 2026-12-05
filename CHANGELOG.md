@@ -1,3 +1,9 @@
+## [v16.0.0](https://github.com/getdevopspro/github-actions/compare/v15.1.0..v16.0.0) - 2026-12-05
+
+### Features
+
+- _(release)_ [**breaking**] Rename publish-prepared-release to prepared-release-publish ([`4573a4a`](https://github.com/getdevopspro/github-actions/commit/4573a4a8557bb1dd674224068035fe578580d35b))
+
 ## [v15.1.0](https://github.com/getdevopspro/github-actions/compare/v15.0.0..v15.1.0) - 2026-12-04
 
 ### Features
